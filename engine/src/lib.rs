@@ -1,6 +1,21 @@
 //! Records the screen, the face and the voice. `Studio` is the front door.
 
+mod camera;
+mod devices;
+mod encoder;
+mod face;
+mod pipe;
+mod recorder;
+mod render;
+mod screen;
+mod sound;
 mod studio;
+#[cfg(test)]
+mod tests;
+mod x11;
+
+pub use devices::{cameras, microphones, windows};
+pub use render::{recover, still};
 
 pub use send_core::{Settings, TakeInfo};
 use std::path::{Path, PathBuf};
@@ -77,19 +92,6 @@ pub enum Event {
     Restore(String, String),
 }
 
-pub fn cameras() -> Vec<Device> {
-    Vec::new()
-}
-
-pub fn microphones() -> Vec<Device> {
-    Vec::new()
-}
-
-/// The windows that can be recorded. Empty when the desktop shows its own picker.
-pub fn windows() -> Vec<Device> {
-    Vec::new()
-}
-
 /// Takes that were kept but have no video, newest first. `folder` is `Settings::takes_folder`.
 pub fn earlier_takes(folder: &Path) -> Vec<TakeInfo> {
     let takes = send_core::Take::every(folder);
@@ -104,14 +106,4 @@ pub fn release(take: &Path) {
     {
         take.delete();
     }
-}
-
-/// Save what a crash left behind. Returns the new videos. Call it on a worker, before the first `arm`.
-pub fn recover(_settings: &Settings) -> Vec<PathBuf> {
-    Vec::new()
-}
-
-/// A picture from a video, at most this high.
-pub fn still(_path: &Path, _at: f64, _height: u32) -> Option<Frame> {
-    None
 }

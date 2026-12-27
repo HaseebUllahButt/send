@@ -6,6 +6,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
+use std::io::{Read, Seek, SeekFrom};
 use std::{fs, io};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -211,6 +212,13 @@ impl Take {
         self.save()
     }
 
+    /// After a crash: cut off the part that was only half written, so that the file opens.
+    pub fn mend(&self) {
+        for piece in self.data.pieces.iter().filter(|p| p.frames.is_none()) {
+            let _ = mend(&self.folder.join(&piece.file));
+        }
+    }
+
     // The plan for the finished file
 
     /// The parts to join, for the whole take or for a trimmed one.
@@ -235,6 +243,34 @@ impl Take {
         }
         parts
     }
+}
+
+/// An MP4 is a row of boxes, each with its length in front. Keep the ones that are complete.
+fn mend(file: &Path) -> io::Result<()> {
+    let mut file = fs::OpenOptions::new().read(true).write(true).open(file)?;
+    let whole = file.metadata()?.len();
+    let (mut at, mut good) = (0u64, 0u64);
+    let mut head = [0u8; 16];
+    while at + 8 <= whole {
+        file.seek(SeekFrom::Start(at))?;
+        file.read_exact(&mut head[..if at + 16 <= whole { 16 } else { 8 }])?;
+        let size = match u32::from_be_bytes([head[0], head[1], head[2], head[3]]) as u64 {
+            1 => u64::from_be_bytes(head[8..].try_into().unwrap_or_default()),
+            size => size,
+        };
+        if size < 8 || at + size > whole {
+            break;
+        }
+        at += size;
+        // A "moof" is only the list for the pictures and sound that follow it.
+        if &head[4..8] != b"moof" {
+            good = at;
+        }
+    }
+    if good > 0 && good < whole {
+        file.set_len(good)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -280,5 +316,18 @@ mod tests {
         assert_eq!(Take::every(&root).len(), 2);
         assert_eq!(Take::open(&take.folder).unwrap().data.pieces, take.data.pieces);
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_half_written_end_is_cut_off() {
+        let file = std::env::temp_dir().join(format!("send-mend-{}", std::process::id()));
+        let part = |kind: &[u8], long: usize| [&(long as u32 + 8).to_be_bytes(), kind, &vec![0; long]].concat();
+        let good = [part(b"ftyp", 20), part(b"moov", 50), part(b"moof", 30), part(b"mdat", 99)].concat();
+        for rest in [part(b"moof", 30)[..20].to_vec(), part(b"moof", 30), [part(b"moof", 30), part(b"mdat", 40)[..9].to_vec()].concat(), vec![]] {
+            fs::write(&file, [good.clone(), rest].concat()).unwrap();
+            mend(&file).unwrap();
+            assert_eq!(fs::read(&file).unwrap(), good);
+        }
+        fs::remove_file(file).unwrap();
     }
 }
