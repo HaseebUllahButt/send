@@ -16,24 +16,28 @@ PATH = "/" + APP_ID.replace(".", "/")
 HELP = """Send: records your screen, your face and your voice.
 
   send             open the window
+  send go          open Send, then record, then stop (for one key)
   send start       start with your last choices
   send stop        finish and save
   send pause       pause
   send resume      continue
   send toggle      pause or continue (good for one shortcut key)
-  send rewind 10   go back 10 seconds and record again from there
+  send rewind      go back 5 seconds and record on (press again to go further)
+  send rewind 20   go back 20 seconds
   send rewind mark go back to the last mark
-  send rewind      choose the point on a timeline
+  send rewind choose   pick the point on a timeline
   send undo        undo the last rewind
   send mark        mark a good point
-  send restart     start again (the old take is kept)
+  send retry       start again (the old take is kept)
   send discard     stop and delete this take
   send mute        mute or unmute the microphone
   send face WHAT   top-left, top-right, bottom-left, bottom-right, circle, rounded,
                             square, bigger, smaller, show, hide, toggle, mirror
   send status      what it is doing now
+  send niri        add the shortcut keys to niri, and keep the side bar out of videos
+  send niri remove take that out again
 """
-COMMANDS = ("start", "stop", "pause", "resume", "toggle", "restart", "rewind", "undo", "mark", "discard", "mute", "face", "status")
+COMMANDS = ("start", "stop", "pause", "resume", "toggle", "retry", "rewind", "undo", "mark", "discard", "mute", "face", "status", "niri", "go")
 
 
 def running(bus):
@@ -68,8 +72,15 @@ def main():
     if words and words[0] not in COMMANDS:
         print(HELP)
         return 2
+    if words and words[0] == "niri":
+        from . import keys
+        good, text = keys.remove_from_niri() if words[1:] == ["remove"] else keys.add_to_niri()
+        print(text)
+        return 0 if good else 1
     bus = Gio.bus_get_sync(Gio.BusType.SESSION)
     if not running(bus):
+        if words == ["go"]:
+            words = []
         if words and words[0] not in ("start", "face"):
             print("Nothing is recording.")
             return 1

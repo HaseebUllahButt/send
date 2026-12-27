@@ -112,9 +112,12 @@ class Take:
     def _snapshot(self):
         return json.dumps([self.data["pieces"], self.data["markers"]])
 
-    def rewind(self, seconds):
-        """Keep everything before this moment. Nothing is deleted, so undo can bring it back."""
-        self.before = self._snapshot()
+    def rewind(self, seconds, more=False):
+        """Keep everything before this moment. Nothing is deleted, so undo can bring it back.
+
+        more: this press goes further back than the last one, and one undo covers both."""
+        if not (more and self.before):
+            self.before = self._snapshot()
         frame = max(0, min(self.frames, round(seconds * self.data["fps"])))
         kept = []
         for piece in self.data["pieces"]:

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Installs Send for this user. Run it again to update.
 #   install.sh            install, and ask before adding missing system packages
+#   install.sh --niri     also add the niri shortcut keys, with no question
 #   install.sh --remove   remove the app (your recordings and settings stay)
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -15,7 +16,14 @@ command=send
 other=$(type -ap send | while read -r found; do grep -qs send_recorder "$found" || { echo "$found"; break; }; done || true)
 [ -z "$other" ] || command=send-recorder
 
+# Never change the app under a recording.
+if [ -x "$bin/$command" ] && "$bin/$command" status 2>/dev/null | grep -qE '^(starting|recording|paused|working)'; then
+  echo "Send is recording now. Finish that first, then run this again."
+  exit 1
+fi
+
 if [ "${1:-}" = --remove ]; then
+  [ ! -x "$bin/$command" ] || "$bin/$command" niri remove
   [ ! -f "$bin/$command" ] || rm "$bin/$command"
   rm -rf "$app" "$data/applications/$id.desktop" "$data/icons/hicolor/scalable/apps/$id.svg"
   echo "Send is removed. Your recordings are still there."
@@ -107,5 +115,14 @@ if [ -n "$other" ]; then
   echo "So the command for this app is send-recorder. Use that name in place of send."
 fi
 case ":$PATH:" in *":$bin:"*) ;; *) echo "To use the command, add $bin to your PATH." ;; esac
+if [ -n "${NIRI_SOCKET:-}" ] && ! grep -qs "cfg/send.kdl" "$settings/niri/config.kdl"; then
+  echo
+  echo "On niri, Send can add shortcut keys that work in every app, and keep its side bar out of your videos."
+  echo "It adds one small file to your niri settings, and makes a backup first."
+  answer=y
+  [ "${1:-}" = --niri ] || { [ -r /dev/tty ] && read -rp "Turn this on? [Y/n] " answer </dev/tty; } 2>/dev/null || answer=n
+  if [[ ! $answer =~ ^[Nn] ]]; then "$bin/$command" niri || true
+  else echo "You can turn it on later, from the bar or from Options."; fi
+fi
 lost=$(missing || true)
 [ -z "$lost" ] || echo "Still missing: $lost"

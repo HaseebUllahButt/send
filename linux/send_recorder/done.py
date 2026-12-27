@@ -87,9 +87,7 @@ class Done(Adw.ApplicationWindow):
         self.player = Player(take["size"][0] / take["size"][1], 512, self._played)
         body.append(self.player)
         line = Gtk.Box(spacing=8)
-        self.play = button("media-playback-start-symbolic", "Play", self._play)
         self.strip = Timeline(self.length, self._trimmed, self._look)
-        line.append(self.play)
         line.append(self.strip)
         body.append(line)
         about = Gtk.Box(spacing=12)
@@ -98,16 +96,18 @@ class Done(Adw.ApplicationWindow):
         self.about = Gtk.Label(xalign=1)
         about.append(name)
         about.append(self.about)
+        self.copy = button("edit-copy-symbolic", "Copy the file, to paste it into an upload page", self._copy, "flat")
+        about.append(self.copy)
         body.append(about)
         actions = Gtk.Box(spacing=8, homogeneous=True)
         self.trim = worded("Save the trim", self._save_trim, "record")
         self.trim.set_visible(False)
-        self.copy = worded("Copy file", self._copy, "record")
+        self.play = worded("Play", self._play, "record")
         actions.append(self.trim)
-        actions.append(self.copy)
+        actions.append(self.play)
         if not self.whole:
             actions.append(worded("Undo the trim", self._undo_trim))
-        actions.append(worded("Open folder", self._folder))
+        actions.append(worded("Show in folder", self._folder))
         actions.append(worded("Record again", self._again))
         body.append(actions)
         self.others = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
@@ -137,11 +137,11 @@ class Done(Adw.ApplicationWindow):
             self._look(self.strip.start)
             self.strip.at = self.strip.start
         self.player.play(self.strip.end)
-        self.play.set_icon_name("media-playback-pause-symbolic")
+        self.play.set_label("Pause")
 
     def _played(self, seconds):
         if seconds is None:
-            self.play.set_icon_name("media-playback-start-symbolic")
+            self.play.set_label("Play")
         elif self.player.seeking is None and self.player.wanted is None:
             self.strip.at = min(seconds, self.strip.end)
             self.strip.queue_draw()
@@ -154,7 +154,6 @@ class Done(Adw.ApplicationWindow):
     def _trimmed(self):
         cut = self.strip.start > 0.05 or self.strip.end < self.length - 0.05
         self.trim.set_visible(cut)
-        self.copy.set_visible(not cut)
         self._tell_size()
 
     def _tell_size(self):
@@ -232,8 +231,8 @@ class Done(Adw.ApplicationWindow):
 
     def _copy(self):
         self.get_clipboard().set_content(self._content())
-        self.copy.set_label("Copied")
-        GLib.timeout_add(1500, lambda: self.copy.set_label("Copy file"))
+        self.copy.set_icon_name("object-select-symbolic")
+        GLib.timeout_add(1500, lambda: self.copy.set_icon_name("edit-copy-symbolic"))
 
     def _folder(self):
         def finished(source, result):
@@ -244,8 +243,7 @@ class Done(Adw.ApplicationWindow):
         Gtk.FileLauncher(file=Gio.File.new_for_path(str(self.path))).open_containing_folder(self, None, finished)
 
     def _again(self):
-        self.close()
-        self.app.show_panel()
+        self.app.show_ready()
 
     def _closed(self, *_):
         self.player.close()

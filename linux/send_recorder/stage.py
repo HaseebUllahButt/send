@@ -78,20 +78,30 @@ class Face:
         for watcher in self.watchers:
             watcher()
 
+    @property
+    def room(self):
+        """The part of the screen the face may use: the recorded area, or all of it."""
+        area = self.config["area"]
+        return area if self.config["record"] == "area" and area else (0, 0, 1, 1)
+
+    def _limits(self, width, height, scale):
+        left, top, right, bottom = self.room
+        size = self.data["size"] * scale
+        return left * width, top * height, max(1, (right - left) * width - size), max(1, (bottom - top) * height - size)
+
     def place(self, width, height, scale=1.0):
         """Top left of the bubble, in a screen of this size."""
-        size = self.data["size"] * scale
+        left, top, free_x, free_y = self._limits(width, height, scale)
         margin = MARGIN * scale
         corner = CORNERS.get(self.data["corner"])
         if corner:
-            return (margin if corner[0] == 0 else width - size - margin,
-                    margin if corner[1] == 0 else height - size - margin)
-        return self.data["x"] * (width - size), self.data["y"] * (height - size)
+            return (left + (margin if corner[0] == 0 else max(0, free_x - margin)),
+                    top + (margin if corner[1] == 0 else max(0, free_y - margin)))
+        return left + self.data["x"] * free_x, top + self.data["y"] * free_y
 
     def move_to(self, x, y, width, height, scale=1.0, snap=False):
-        size = self.data["size"] * scale
-        free_x, free_y = max(1, width - size), max(1, height - size)
-        x, y = min(max(x, 0), free_x), min(max(y, 0), free_y)
+        left, top, free_x, free_y = self._limits(width, height, scale)
+        x, y = min(max(x - left, 0), free_x), min(max(y - top, 0), free_y)
         corner = None
         if snap:
             for name, (cx, cy) in CORNERS.items():
@@ -108,7 +118,7 @@ class Face:
 class Stage(Gtk.Widget):
     """Draws the bubble and the countdown on the clear sheet."""
 
-    def __init__(self, face, on_double_click):
+    def __init__(self, face):
         super().__init__(hexpand=True, vexpand=True)
         self.face = face
         self.number = 0
@@ -124,10 +134,6 @@ class Stage(Gtk.Widget):
         drag.connect("drag-update", self._drag_update)
         drag.connect("drag-end", self._drag_end)
         self.add_controller(drag)
-        click = Gtk.GestureClick()
-        click.connect("released", lambda _g, count, *_: on_double_click() if count == 2 else None)
-        self.add_controller(click)
-        click.group(drag)
         scroll = Gtk.EventControllerScroll(flags=Gtk.EventControllerScrollFlags.VERTICAL)
         scroll.connect("scroll", self._scroll)
         self.add_controller(scroll)
@@ -183,6 +189,12 @@ class Stage(Gtk.Widget):
         width, height = self.get_width(), self.get_height()
         if self.shown is None:
             self.shown = self.target()
+        area = self.face.room
+        if self.face.config["record"] == "area" and self.face.config["area"]:
+            # A thin line just outside the area, so it is not in the video.
+            box = rect(area[0] * width - 4, area[1] * height - 4,
+                       (area[2] - area[0]) * width + 8, (area[3] - area[1]) * height + 8)
+            snapshot.append_border(rounded(box, 6), [2] * 4, [color("rgba(200,64,47,0.95)")] * 4)
         if self.bubble_visible():
             draw_face(snapshot, self.face.texture, *self.shown, self.face.size, self.face.shape, self.face.mirror)
         if self.number:
@@ -230,11 +242,124 @@ class Stage(Gtk.Widget):
         return True
 
 
+def paint_face(face, pixels, width, height, scale):
+    """The bubble as plain pixels, for recordings of one window, where the screen bubble is not in the picture."""
+    size = min(int(face.size * scale), min(width, height)) // 2 * 2
+    if not (face.visible and pixels):
+        return None
+    source = cairo.ImageSurface.create_for_data(bytearray(pixels), cairo.FORMAT_ARGB32, SIDE, SIDE)
+    target = cairo.ImageSurface(cairo.FORMAT_ARGB32, size, size)
+    pen = cairo.Context(target)
+    radius = radius_of(face.shape, size)
+    for turn, (x, y) in enumerate(((size - radius, radius), (size - radius, size - radius),
+                                   (radius, size - radius), (radius, radius))):
+        pen.arc(x, y, radius, (turn - 1) * 1.5707963, turn * 1.5707963)
+    pen.close_path()
+    pen.clip()
+    if face.mirror:
+        pen.translate(size, 0)
+        pen.scale(-1, 1)
+    pen.scale(size / SIDE, size / SIDE)
+    pen.set_source_surface(source)
+    pen.get_source().set_filter(cairo.FILTER_GOOD)
+    pen.paint()
+    x, y = face.place(width, height, scale)
+    return bytes(target.get_data()), size, size, int(x), int(y)
+
+
+class AreaPicker(Gtk.Window):
+    """Draw a box around the part of the screen to record."""
+
+    def __init__(self, app, monitor, done):
+        super().__init__(application=app, title="Choose an area", decorated=False)
+        self.add_css_class("clear")
+        self.done, self.box = done, None
+        sheet = _AreaSheet(self)
+        self.set_child(sheet)
+        if Layer:
+            Layer.init_for_window(self)
+            Layer.set_namespace(self, "send-area")
+            Layer.set_layer(self, Layer.Layer.OVERLAY)
+            Layer.set_exclusive_zone(self, -1)
+            Layer.set_keyboard_mode(self, Layer.KeyboardMode.EXCLUSIVE)
+            for edge in (Layer.Edge.LEFT, Layer.Edge.RIGHT, Layer.Edge.TOP, Layer.Edge.BOTTOM):
+                Layer.set_anchor(self, edge, True)
+            if monitor:
+                Layer.set_monitor(self, monitor)
+        else:
+            self.fullscreen_on_monitor(monitor) if monitor else self.fullscreen()
+        keys = Gtk.EventControllerKey()
+        keys.connect("key-pressed", lambda _k, value, *_: self.finish(None) if value == Gdk.KEY_Escape else False)
+        self.add_controller(keys)
+
+    def finish(self, box):
+        self.done(box)
+        self.destroy()
+        return True
+
+
+class _AreaSheet(Gtk.Widget):
+    def __init__(self, window):
+        super().__init__(hexpand=True, vexpand=True)
+        self.window, self.box = window, None
+        drag = Gtk.GestureDrag()
+        drag.connect("drag-begin", lambda _g, x, y: setattr(self, "start", (x, y)))
+        drag.connect("drag-update", self._update)
+        drag.connect("drag-end", self._end)
+        self.add_controller(drag)
+        self.set_cursor_from_name("crosshair")
+
+    def _update(self, _gesture, dx, dy):
+        x, y = self.start
+        xs, ys = sorted((x, x + dx)), sorted((y, y + dy))
+        self.box = [max(0, xs[0]), max(0, ys[0]), min(self.get_width(), xs[1]), min(self.get_height(), ys[1])]
+        self.queue_draw()
+
+    def _end(self, _gesture, dx, dy):
+        self._update(_gesture, dx, dy)
+        left, top, right, bottom = self.box
+        if right - left < 160 or bottom - top < 120:
+            self.box = None  # too small to be meant
+            self.queue_draw()
+            return
+        w, h = self.get_width(), self.get_height()
+        self.window.finish([left / w, top / h, right / w, bottom / h])
+
+    def do_snapshot(self, snapshot):
+        width, height = self.get_width(), self.get_height()
+        shade = color("rgba(20,18,17,0.5)")
+        if not self.box:
+            snapshot.append_color(shade, rect(0, 0, width, height))
+            words = self.create_pango_layout("Drag a box around the part to record. Press Esc to cancel.")
+        else:
+            left, top, right, bottom = self.box
+            for part in ((0, 0, width, top), (0, bottom, width, height - bottom),
+                         (0, top, left, bottom - top), (right, top, width - right, bottom - top)):
+                snapshot.append_color(shade, rect(*part))
+            snapshot.append_border(rounded(rect(left, top, right - left, bottom - top), 0), [2] * 4,
+                                   [color("#ffffff")] * 4)
+            words = self.create_pango_layout(f"{right - left:.0f} × {bottom - top:.0f}")
+        font = Pango.FontDescription("sans-serif Semi-Bold")
+        font.set_absolute_size(20 * Pango.SCALE)
+        words.set_font_description(font)
+        _ink, size = words.get_pixel_extents()
+        middle = (width / 2, height / 2) if not self.box else (
+            (self.box[0] + self.box[2]) / 2, (self.box[1] + self.box[3]) / 2)
+        x, y = middle[0] - size.width / 2, middle[1] - size.height / 2
+        snapshot.push_rounded_clip(rounded(rect(x - 16, y - 10, size.width + 32, size.height + 20), 12))
+        snapshot.append_color(color("rgba(33,31,29,0.9)"), rect(x - 16, y - 10, size.width + 32, size.height + 20))
+        snapshot.pop()
+        snapshot.save()
+        snapshot.translate(Graphene.Point().init(x, y))
+        snapshot.append_layout(words, color("#ffffff"))
+        snapshot.restore()
+
+
 class StageWindow(Gtk.Window):
-    def __init__(self, app, face, monitor_name, on_double_click):
+    def __init__(self, app, face, monitor_name):
         super().__init__(application=app, title="Send face", decorated=False)
         self.add_css_class("clear")
-        self.stage = Stage(face, on_double_click)
+        self.stage = Stage(face)
         self.placed_for = None
         self.set_child(self.stage)
         Layer.init_for_window(self)

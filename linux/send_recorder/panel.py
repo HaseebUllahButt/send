@@ -1,8 +1,9 @@
-"""The main window: put your face on the small screen, pick what to use, press Start."""
+"""The options: put your face on the small screen, and pick what to record with."""
 
-from . import screen
+from . import screen, x11
 from .bar import Level, button
 from .camera import cameras, microphones
+from .settings import Settings
 from .stage import LARGEST, SMALLEST, draw_face, rect, rounded
 from .toolkit import Adw, Gio, GLib, Gtk, Pango, monitor_named, monitors
 
@@ -162,10 +163,18 @@ def face_controls(face):
 
 class Panel(Adw.ApplicationWindow):
     def __init__(self, app):
-        super().__init__(application=app, title="Send", resizable=False, default_width=400)
+        super().__init__(application=app, title="Options", resizable=False, default_width=400)
         self.app, self.config, self.face = app, app.config, app.face
         header = Adw.HeaderBar()
         header.add_css_class("flat")
+        self.gear = button("emblem-system-symbolic", "More options", lambda: self.turn(True))
+        self.back = button("go-previous-symbolic", "Back", lambda: self.turn(False))
+        self.back.set_visible(False)
+        header.pack_start(self.back)
+        header.pack_end(self.gear)
+        self.header_title = Adw.WindowTitle(title="Options")
+        header.set_title_widget(self.header_title)
+
         body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, css_classes=["panel"])
         self.notice = Notice()
         body.append(self.notice)
@@ -174,27 +183,64 @@ class Panel(Adw.ApplicationWindow):
         body.append(face_controls(self.face))
         self.rows = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         body.append(self.rows)
-        start = Gtk.Button(label="Start recording", css_classes=["record", "big"])
-        start.connect("clicked", lambda *_: app.start_recording())
-        body.append(start)
+        self.notes = Gtk.TextView(wrap_mode=Gtk.WrapMode.WORD_CHAR, css_classes=["notes"], accepts_tab=False,
+                                  top_margin=8, bottom_margin=8, left_margin=10, right_margin=10)
+        self.notes.get_buffer().set_text(self.config["notes"])
+        self.notes.get_buffer().connect("changed", self._noted)
+        paper = Gtk.ScrolledWindow(child=self.notes, height_request=96, hscrollbar_policy=Gtk.PolicyType.NEVER)
+        opened = Gtk.Expander(label="Notes for you, never in the video", child=paper, expanded=bool(self.config["notes"]))
+        body.append(opened)
         self.hint = Gtk.Label(wrap=True, xalign=0.5, justify=Gtk.Justification.CENTER,
                               max_width_chars=44, css_classes=["quiet", "caption"])
         body.append(self.hint)
+        self.settings_page = Gtk.Box(css_classes=["panel"], orientation=Gtk.Orientation.VERTICAL)
+        self.stack = Gtk.Stack(vhomogeneous=False, interpolate_size=True,
+                               transition_type=Gtk.StackTransitionType.CROSSFADE, transition_duration=140)
+        self.stack.add_named(body, "main")
+        self.stack.add_named(self.settings_page, "settings")
         whole = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         whole.append(header)
-        whole.append(body)
+        whole.append(self.stack)
         self.set_content(whole)
         self.fill()
-        self.set_default_widget(start)
-        start.grab_focus()
+
+    def turn(self, settings):
+        if settings:
+            while old := self.settings_page.get_first_child():
+                self.settings_page.remove(old)
+            self.settings_notice = Notice()
+            self.settings_page.append(self.settings_notice)
+            self.settings_page.append(Settings(self.app))
+        self.stack.set_visible_child_name("settings" if settings else "main")
+        self.gear.set_visible(not settings)
+        self.back.set_visible(settings)
+        self.header_title.set_title("More options" if settings else "Options")
+        self.app.tell_hint()
+
+    def _noted(self, buffer):
+        self.config.put("notes", buffer.get_text(*buffer.get_bounds(), False))
 
     def fill(self):
         """Build the choices again, for example after a camera is plugged in."""
         while child := self.rows.get_first_child():
             self.rows.remove(child)
         config = self.config
+        kind = screen.session_kind()
+        ways = [("screen", "Whole screen"), ("area", "Part of the screen"), ("window", "One window")]
+        self.what = picker(ways, config["record"], self._record)
+        self.rows.append(row("Record", self.what))
+        if config["record"] == "area":
+            again = Gtk.Button(label="Choose the area", hexpand=True, valign=Gtk.Align.CENTER)
+            again.connect("clicked", lambda *_: self.app.pick_area())
+            self.rows.append(row("", again))
+        elif config["record"] == "window" and kind in ("niri", "x11"):
+            windows = screen.niri_windows() if kind == "niri" else x11.windows()
+            if self.app.window not in [value for value, _name in windows]:
+                self.app.window = windows[0][0] if windows else None
+            self.rows.append(row("Window", picker(windows or [(None, "No window is open")], self.app.window,
+                                                  lambda value: setattr(self.app, "window", value))))
         screens = [(m.get_connector(), m.get_connector()) for m in monitors()]
-        if len(screens) > 1 and screen.session_kind() != "portal":
+        if len(screens) > 1 and config["record"] != "window":
             self.rows.append(row("Screen", picker(screens, config["monitor"], self._screen)))
         found = cameras()
         automatic = found[0][1] if found else "No camera found"
@@ -209,10 +255,17 @@ class Panel(Adw.ApplicationWindow):
         self.rows.append(row("Computer sound", sound))
         self.mini.fit(monitor_named(config["monitor"]))
 
+    def _record(self, value):
+        self.config.put("record", value)
+        if value == "area" and not self.config["area"]:
+            self.app.pick_area()
+        # Build the rows again after this drop-down has closed.
+        GLib.timeout_add(150, lambda: (self.fill(), self.app.changed_place()) and False)
+
     def _screen(self, value):
         self.config.put("monitor", value)
         self.mini.fit(monitor_named(value))
-        self.app.show_stage()
+        self.app.changed_place()
 
     def _camera(self, value):
         self.config.put("camera", value)

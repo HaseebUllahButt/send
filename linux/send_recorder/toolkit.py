@@ -48,10 +48,3 @@ def monitors():
 def monitor_named(name):
     found = monitors()
     return next((m for m in found if m.get_connector() == name), found[0] if found else None)
-
-
-def pixels(monitor):
-    """Real size in pixels. The desktop size times the scale can be off by one, so make it even."""
-    area = monitor.get_geometry()
-    scale = monitor.get_scale() if hasattr(monitor, "get_scale") else monitor.get_scale_factor()
-    return round(area.width * scale / 2) * 2, round(area.height * scale / 2) * 2

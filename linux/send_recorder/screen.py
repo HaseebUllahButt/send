@@ -121,6 +121,16 @@ class NiriStream:
             pass
 
 
+def niri_windows():
+    """[(id, name)]"""
+    found = []
+    for window in niri("windows") or []:
+        name = " – ".join(filter(None, (window.get("app_id"), window.get("title"))))
+        if "send" not in (window.get("app_id") or "").lower().split("."):
+            found.append((str(window["id"]), name or "Window"))
+    return found
+
+
 # The desktop portal -------------------------------------------------------
 
 
@@ -256,10 +266,12 @@ class ScreenCapture:
 
     target: {"type": "screen" | "area" | "window", "monitor": name, "window": id,
              "crop": (left, top, right, bottom) as parts of the whole, 0 to 1}
+    tallest: the most lines the video may have, or 0 for the real size.
     """
 
-    def __init__(self, target, size, fps, restore=None, on_error=None):
-        self.target, self.size, self.fps = target, size, fps
+    def __init__(self, target, tallest, fps, restore=None, on_error=None):
+        self.target, self.tallest, self.fps = target, tallest, fps
+        self.size = None  # known when the first picture arrives
         self.latest = None
         self.first = threading.Event()
         self.on_error = on_error
@@ -336,20 +348,37 @@ class ScreenCapture:
             GLib.timeout_add(500, lambda: self._broke(text))
 
     def _try(self, route):
-        width, height = self.size
         crop = self.target.get("crop")
         cropper = "videocrop name=crop ! " if crop else ""
         self.first.clear()
         self.pipeline = Pipeline(
             f"{self.stream.source} ! {route} ! {cropper}"
-            f"videoconvertscale add-borders=true method=bilinear n-threads=2 ! "
-            f"video/x-raw,format=NV12,width={width},height={height},pixel-aspect-ratio=1/1,colorimetry=bt709 ! "
+            f"videoconvertscale name=fit add-borders=true method=bilinear n-threads=2 ! "
+            f"capsfilter name=size caps=\"{self._caps()}\" ! "
             f"appsink name=out sync=false max-buffers=1 drop=true enable-last-sample=false")
         if crop:
             self.pipeline["crop"].get_static_pad("sink").add_probe(
                 Gst.PadProbeType.EVENT_DOWNSTREAM, self._on_caps)
+        if not self.size:
+            self.pipeline["fit"].get_static_pad("sink").add_probe(
+                Gst.PadProbeType.EVENT_DOWNSTREAM, self._on_size)
         on_sample(self.pipeline["out"], self._on_sample)
         self.pipeline.play()
+
+    def _caps(self):
+        fixed = "width={},height={},".format(*self.size) if self.size else ""
+        return f"video/x-raw,format=NV12,{fixed}pixel-aspect-ratio=1/1,colorimetry=bt709"
+
+    def _on_size(self, _pad, info):
+        """The first picture sets the size of the video. A window that changes later gets borders."""
+        event = info.get_event()
+        if event.type == Gst.EventType.CAPS and not self.size:
+            shape = event.parse_caps().get_structure(0)
+            width, height = shape.get_int("width")[1], shape.get_int("height")[1]
+            share = min(1, self.tallest / min(width, height)) if self.tallest else 1
+            self.size = (max(16, int(width * share) // 2 * 2), max(16, int(height * share) // 2 * 2))
+            self.pipeline["size"].set_property("caps", Gst.Caps.from_string(self._caps()))
+        return Gst.PadProbeReturn.OK
 
     def _on_caps(self, _pad, info):
         event = info.get_event()

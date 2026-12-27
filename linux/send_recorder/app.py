@@ -5,7 +5,7 @@ import time
 from pathlib import Path
 
 from . import APP_ID, screen
-from .toolkit import Adw, Gdk, Gio, GLib, Gtk, Layer, monitor_named, pixels  # noqa: I001
+from .toolkit import Adw, Gdk, Gio, GLib, Gtk, monitor_named, monitors  # noqa: I001
 from .audio import AudioCapture
 from .bar import Bar
 from .camera import Camera, cameras
@@ -13,7 +13,7 @@ from .config import Config
 from .done import Done
 from .panel import Panel
 from .recorder import Recorder
-from .stage import CORNERS, Face, StageWindow, texture_from
+from .stage import CORNERS, AreaPicker, Face, StageWindow, paint_face, texture_from
 from .takes import Take, recover
 
 INTERFACE = """
@@ -33,6 +33,8 @@ class App(Adw.Application):
         self.panel = self.bar = self.stage = self.done = None
         self.camera = self.sound = self.recorder = self.capture = self.take = None
         self.counting = 0
+        self.going_back = None
+        self.window = None  # the window to record, when there is one
         self.muted = False
         self.waiting = []  # commands that want an answer when the file is saved
         self.trouble = None
@@ -64,73 +66,126 @@ class App(Adw.Application):
     def do_activate(self):
         if self.quiet_start:
             self.quiet_start = False
-            return
-        if self.state in (RECORDING, PAUSED):
-            self.pause()  # opening the app again always brings the controls back
         elif self.state == IDLE:
-            self.show_panel()
+            self.show_ready()
 
     # Windows --------------------------------------------------------------
 
     def monitor(self):
         return monitor_named(self.config["monitor"])
 
+    @property
+    def idle(self):
+        return self.state == IDLE
+
+    @property
+    def recording(self):
+        """True from the countdown on, so the bar is already small when the picture starts."""
+        return self.state in (STARTING, RECORDING)
+
+    def show_ready(self):
+        """Your face and the side bar, with one Record button."""
+        done, self.done = self.done, None
+        if done:
+            done.close()
+        self._end_bar()
+        self.open_camera()
+        if not self.sound:
+            self.open_sound()
+        self.show_stage()
+        self.bar = Bar(self, *self.bar_place())
+        self.bar.reveal()
+        if self.trouble:
+            self.bar.notice.show_text(self.trouble)
+            self.trouble = None
+
     def show_panel(self):
-        if self.done:
-            self.done.close()
         if not self.panel:
             self.panel = Panel(self)
             self.panel.connect("close-request", self._close_panel)
         else:
             self.panel.fill()
-        self.panel.hint.set_label("" if self.controls_stay_out() else
-                                  "The controls hide while you record. Double-click your face to pause and see them.")
-        self.panel.hint.set_visible(not self.controls_stay_out())
-        self.open_camera()
-        self.open_sound()
-        self.show_stage()
+        self.panel.turn(False)
         self.panel.present()
-        if self.trouble:
-            self.panel.notice.show_text(self.trouble)
-            self.trouble = None
 
     def _close_panel(self, *_):
         self.panel.set_visible(False)
-        self._rest()
         return True
 
-    def _rest(self):
-        """Let go of the camera and microphone, then leave if there is nothing to show."""
-        if self.state == IDLE and not (self.panel and self.panel.get_visible()):
-            self.close_devices()
-            self.config.save()
-            if not (self.done and self.done.get_visible()):
-                self.quit()
+    def close_send(self):
+        """Close everything, and let go of the camera and microphone."""
+        self._end_bar()
+        if self.panel:
+            self.panel.set_visible(False)
+        self.close_devices()
+        self.config.save()
+        if not self.done:
+            self.quit()
 
     def show_stage(self):
         if self.stage:
             self.stage.destroy()
         self.face.watchers = [w for w in self.face.watchers if not getattr(w, "__self__", None) or
                               w.__self__ is not getattr(self.stage, "stage", None)]
-        self.stage = StageWindow(self, self.face, self.config["monitor"], self.pause_or_continue)
+        self.stage = StageWindow(self, self.face, self.config["monitor"])
         self.stage.present()
 
-    def controls_stay_out(self):
-        """True when the desktop leaves our controls out of the video."""
-        return screen.niri_hides_controls() or self.config["record"] == "window"
+    def bar_place(self):
+        """(monitor, is it kept out of the video?)"""
+        here = self.monitor()
+        if screen.niri_hides_controls() or self.config["record"] == "window":
+            return here, True
+        others = [m for m in monitors() if m.get_connector() != here.get_connector()]
+        if others:
+            return others[0], True
+        area = self.config["area"]
+        if self.config["record"] == "area" and area:
+            wide, need = here.get_geometry().width, 80
+            if area[0] * wide > need or (1 - area[2]) * wide > need:
+                self.config["bar"]["side"] = "left" if area[0] * wide > need else "right"
+                return here, True
+        return here, False
+
+    def tell_hint(self):
+        self.panel.hint.set_visible(not self.bar_place()[1])
+        self.panel.hint.set_label(
+            "The side bar will be in the video, so it is kept very small. "
+            + ("Settings can hide it." if screen.session_kind() == "niri" else "This desktop cannot hide it."))
+
+    def changed_place(self):
+        """After another screen or area is chosen, show the face and the bar in the right place."""
+        self.show_stage()
+        if self.state == IDLE and self.bar:
+            self._end_bar()
+            self.bar = Bar(self, *self.bar_place())
+            self.bar.reveal()
+        if self.panel:
+            self.tell_hint()
+
+    def pick_area(self):
+        self.panel.set_visible(False)
+        self.bar.reveal(False)
+
+        def chosen(box):
+            if box:
+                self.config.put("area", box)
+            elif not self.config["area"]:
+                self.config.put("record", "screen")
+            self.changed_place()
+            self.show_panel()
+
+        AreaPicker(self, self.monitor(), chosen).present()
 
     def tell(self, text):
         """Show a message where the owner can see and close it."""
-        if self.panel and self.panel.get_visible():
-            self.panel.notice.show_text(text)
-        elif self.bar and self.state in (RECORDING, PAUSED):
+        if self.bar and self.bar.get_visible():
             self.bar.notice.show_text(text)
-        elif self.done and self.done.get_visible():
+        elif self.done:
             self.done.notice.show_text(text)
         else:
             self.trouble = text
             if self.state == IDLE:
-                self.show_panel()
+                self.show_ready()
         return GLib.SOURCE_REMOVE
 
     # Camera and sound -----------------------------------------------------
@@ -205,6 +260,8 @@ class App(Adw.Application):
         level = self.sound.level if self.sound else 0
         if self.panel and self.panel.get_visible():
             self.panel.level.set(level)
+        if self.bar and not self.take:
+            self.bar.level.set(level, self.muted)
         if self.bar and self.take and self.bar.get_visible():
             self.bar.update(self.elapsed, self.config["planned_minutes"] * 60, level,
                             self.state == PAUSED, self.muted, self.take.can_undo)
@@ -215,14 +272,25 @@ class App(Adw.Application):
 
     # Recording ------------------------------------------------------------
 
-    def output_size(self, target):
-        width, height = pixels(self.monitor())
-        crop = target.get("crop")
-        if crop:
-            width, height = (crop[2] - crop[0]) * width, (crop[3] - crop[1]) * height
-        tallest = {"full": 100000, "1080": 1080, "720": 720}[str(self.config["resolution"])]
-        share = min(1, tallest / min(width, height))
-        return int(width * share) // 2 * 2, int(height * share) // 2 * 2
+    def target(self):
+        kind, area = self.config["record"], self.config["area"]
+        target = {"type": kind, "monitor": self.monitor().get_connector()}
+        if kind == "area" and area:
+            target["crop"] = area
+        elif kind == "window":
+            target["window"] = self.window
+            if not self.window and screen.session_kind() in ("niri", "x11"):
+                raise RuntimeError("Choose the window to record first.")
+        return target
+
+    def window_face(self):
+        """The face, drawn into a recording of one window."""
+        if not self.camera or not self.face.texture:
+            return None
+        shown = self.monitor()
+        scale = shown.get_scale() if hasattr(shown, "get_scale") else shown.get_scale_factor()
+        width, height = self.capture.size
+        return paint_face(self.face, self.camera.pixels, width, height, scale * min(1, height / 700))
 
     @property
     def root(self):
@@ -231,28 +299,26 @@ class App(Adw.Application):
     def start_recording(self):
         if self.state != IDLE:
             return
+        if self.done or not self.bar:
+            self.show_ready()
         self.state = STARTING
-        if self.done:
-            self.done.close()
-            self.done = None
         if self.panel:
             self.panel.set_visible(False)
-        self.open_camera()
-        if not self.sound:
-            self.open_sound()
-        if not self.stage:
-            self.show_stage()
-        if self.capture:  # starting again, so the screen is already open
-            self._count(self._first_piece)
+        self.bar.welcome.set_visible(False)
+        self.config["welcomed"] = True
+        self.bar.reveal()
+        try:
+            target = self.target()
+        except RuntimeError as error:
+            self._not_started(str(error))
             return
-        target = {"type": self.config["record"], "monitor": self.monitor().get_connector()}
-        size = self.output_size(target)
+        tallest = {"1080": 1080, "720": 720}.get(self.config["resolution"], 0)
 
         def work():
             try:
-                capture = screen.ScreenCapture(target, size, self.config["fps"],
+                capture = screen.ScreenCapture(target, tallest, self.config["fps"],
                                                self.config["restore"].get(target["type"])).start()
-                GLib.idle_add(self._opened, capture, size)
+                GLib.idle_add(self._opened, capture)
             except screen.Cancelled:
                 GLib.idle_add(self._not_started, None)
             except Exception as error:
@@ -264,12 +330,13 @@ class App(Adw.Application):
         self._drop_capture()
         self.state = IDLE
         self._answer(False, text or "Cancelled.")
-        self.show_panel()
+        self.show_ready()
         if text:
             self.tell(text)
 
-    def _opened(self, capture, size):
-        self.capture, self.size = capture, size
+    def _opened(self, capture):
+        self.capture, self.size = capture, capture.size
+        self._follow(getattr(capture.stream, "position", None))
         capture.on_error = self._on_screen_error
         if capture.restore:
             self.config["restore"][self.config["record"]] = capture.restore
@@ -279,8 +346,16 @@ class App(Adw.Application):
             return
         self._count(self._first_piece)
 
-    def _count(self, then):
-        """Count down on the screen, then call then()."""
+    def _follow(self, position):
+        """The desktop's own picker may have chosen another screen. Move the face there."""
+        for monitor in monitors() if position else []:
+            area = monitor.get_geometry()
+            if (area.x, area.y) == tuple(position) and monitor.get_connector() != self.monitor().get_connector():
+                self.config.put("monitor", monitor.get_connector())
+                self.show_stage()
+
+    def _count(self, then, short=False):
+        """Count down on the screen, then call then(). The short one is a quick 3, 2, 1."""
         self.counting += 1
         mine = self.counting
 
@@ -289,12 +364,12 @@ class App(Adw.Application):
                 return GLib.SOURCE_REMOVE
             self.stage.count(left)
             if left:
-                GLib.timeout_add(1000, step, left - 1)
+                GLib.timeout_add(600 if short else 1000, step, left - 1)
             else:
                 GLib.timeout_add(200, lambda: then() if self.state == STARTING and mine == self.counting else None)
             return GLib.SOURCE_REMOVE
 
-        step(int(self.config["countdown"]))
+        step(3 if short else int(self.config["countdown"]))
 
     def _first_piece(self):
         config = self.config
@@ -304,8 +379,6 @@ class App(Adw.Application):
         except OSError as error:
             self._not_started(f"The save folder cannot be used. {error.strerror}: {self.root.parent}")
             return
-        if not self.bar:
-            self.bar = Bar(self, self.monitor())
         self._new_piece()
 
     def _new_piece(self):
@@ -316,7 +389,7 @@ class App(Adw.Application):
             self.recorder = Recorder(
                 take.next_piece(), self.capture, self.size, config["fps"], config["quality"],
                 config["limit_mb"], config["planned_minutes"] * 60, config["voice_delay_ms"] / 1000,
-                before, config["hardware"], on_error=lambda text: GLib.idle_add(self._on_write_error, text),
+                before, config["hardware"], self.window_face if config["record"] == "window" else None, on_error=lambda text: GLib.idle_add(self._on_write_error, text),
                 on_full=lambda: GLib.idle_add(self._on_full))
             self.recorder.start()
         except Exception as error:
@@ -324,14 +397,14 @@ class App(Adw.Application):
             take.end_piece(0)
             if take.frames:
                 self.state = PAUSED
-                self.bar.reveal(True)
+                self.bar.reveal()
             else:
                 take.delete()
-                self._end_bar()
+                self.take = None
                 self._not_started(f"Recording could not start. {error}")
             return
         self.state = RECORDING
-        self.bar.reveal(self.controls_stay_out())
+        self.bar.reveal()
         self._answer(True, "Recording.")
 
     @property
@@ -342,7 +415,7 @@ class App(Adw.Application):
         if self.state == RECORDING:
             self.recorder.pause()
             self.state = PAUSED
-            self.bar.reveal(True)
+            self.bar.reveal()
 
     def pause_or_continue(self):
         if self.state == RECORDING:
@@ -350,9 +423,8 @@ class App(Adw.Application):
         elif self.state == PAUSED:
             self.bar.hide_rewind()
             self.state = RECORDING if self.recorder else STARTING
-            if not self.controls_stay_out():
-                self.bar.reveal(False)
-            # Give the controls time to leave the screen before the picture counts.
+            self.bar.reveal()
+            # Give the larger controls time to leave the screen before the picture counts.
             GLib.timeout_add(180, self._continue)
 
     def _continue(self):
@@ -390,33 +462,53 @@ class App(Adw.Application):
     # Rewind and restart ---------------------------------------------------
 
     def rewind(self, back=None):
-        """Go back. With no number it shows the timeline, else it goes straight there."""
+        """Go back at once and record on after a short count. Works while recording.
+
+        Pressing again before recording starts goes back further. back is a number of
+        seconds, or "mark" for the last mark. With nothing it is the number in the settings.
+        """
+        back = back or self.config["rewind_seconds"]
+        if self.state == WORKING and self.going_back is not None:
+            self.going_back.append(back)  # the last press is still being handled
+            return
+        again = self.state == STARTING and self.take and self.take.can_undo
+        if not again and self.state not in (RECORDING, PAUSED):
+            return
+        self.going_back = [back]
+
+        def closed(_trouble):
+            presses, self.going_back = self.going_back, None
+            for number, press in enumerate(presses):
+                if press == "mark":
+                    marks = [m for m in self.take["markers"] if m < self.take.seconds - 0.2] or [0]
+                    self.take.rewind(marks[-1], more=again or number > 0)
+                else:
+                    self.take.rewind(max(0, self.take.seconds - press), more=again or number > 0)
+            self._record_on()
+
+        self._close_piece(closed)
+
+    def choose_rewind(self):
+        """Pause, and pick the point on a timeline."""
         if self.state not in (RECORDING, PAUSED):
             return
 
         def closed(_trouble):
             self.state = PAUSED
-            if back is None:
-                self.bar.reveal(True)
-                self.bar.show_rewind(self.take, self._rewind_to, self.bar.hide_rewind)
-            elif back == "mark":
-                if self.take["markers"]:
-                    self._rewind_to(self.take["markers"][-1])
-                else:
-                    self.bar.reveal(True)
-                    self.tell("There is no mark to go back to.")
-            else:
-                self._rewind_to(self.take.seconds - back)
+            self.bar.reveal()
+            self.bar.show_rewind(self.take, go, self.bar.hide_rewind)
+
+        def go(seconds):
+            self.take.rewind(seconds)
+            self._record_on()
 
         self._close_piece(closed)
 
-    def _rewind_to(self, seconds):
-        self.take.rewind(max(0, seconds))
+    def _record_on(self):
         self.bar.hide_rewind()
-        if not self.controls_stay_out():
-            self.bar.reveal(False)
         self.state = STARTING
-        self._count(self._new_piece)
+        self.bar.reveal()
+        self._count(self._new_piece, short=True)
 
     def undo(self):
         """Bring back what the last rewind took away."""
@@ -426,20 +518,25 @@ class App(Adw.Application):
         def closed(_trouble):
             self.take.undo()
             self.state = PAUSED
-            self.bar.reveal(True)
+            self.bar.reveal()
 
         self._close_piece(closed)
 
     def mark(self):
         if self.state in (RECORDING, PAUSED):
             self.take.mark(self.elapsed)
+            self.bar.marked()
 
-    def restart(self):
-        """Start the whole take again. The old one is kept in the list of takes."""
-        if self.state not in (RECORDING, PAUSED):
+    def mute(self):
+        self.muted = not self.muted
+        if self.sound:
+            self.sound.mute(self.muted)
+
+    def retry(self):
+        """Start the whole take again, at once. The old one is kept in the list of takes."""
+        if self.state not in (RECORDING, PAUSED) and not (self.state == STARTING and self.take):
             return
         self.bar.hide_rewind()
-        self.bar.reveal(False)
 
         def closed(_trouble):
             if self.take.frames:
@@ -447,8 +544,8 @@ class App(Adw.Application):
             else:
                 self.take.delete()
             self.take = None
-            self.state = IDLE
-            self.start_recording()
+            self.state = STARTING
+            self._count(self._first_piece, short=True)
 
         self._close_piece(closed)
 
@@ -466,6 +563,9 @@ class App(Adw.Application):
             self.bar = None
 
     def stop(self, message=None):
+        if self.state == WORKING and self.going_back is not None:
+            GLib.timeout_add(100, self.stop, message)  # a rewind is being handled, stop right after it
+            return
         if self.state == STARTING:
             self.stage.count(0)
             if self.take and self.take.frames:  # stopped in the countdown after a rewind
@@ -473,8 +573,7 @@ class App(Adw.Application):
             else:
                 self.state = IDLE
                 self._drop_capture()
-                self._end_bar()
-                self.show_panel()
+                self.bar.reveal()
                 self._answer(True, "Cancelled.")
                 return
         if self.state not in (RECORDING, PAUSED):
@@ -491,7 +590,7 @@ class App(Adw.Application):
             take.delete()
             self.state = IDLE
             self._answer(False, message or "Nothing was recorded.")
-            self.show_panel()
+            self.show_ready()
             self.tell(message or "Nothing was recorded.")
             return
         self.save_take(take, message)
@@ -514,7 +613,7 @@ class App(Adw.Application):
                 take.set(state="parked")
                 text = f"The file could not be made, but the take is kept. {error}"
                 self._answer(False, text)
-                self.show_panel()
+                self.show_ready()
                 self.tell(text)
                 return GLib.SOURCE_REMOVE
             take.set(state="saved", saved=str(path))
@@ -543,10 +642,11 @@ class App(Adw.Application):
             take.delete()
 
     def _close_done(self, window):
+        self._release(window.take)
         if self.done is window:
             self.done = None
-        self._release(window.take)
-        GLib.idle_add(self._rest)
+            if not self.bar:
+                GLib.idle_add(self.close_send)
         return False
 
     def other_takes(self):
@@ -562,7 +662,7 @@ class App(Adw.Application):
             self.take = None
             self._drop_capture()
             self.state = IDLE
-            self.show_panel()
+            self.show_ready()
 
         self._close_piece(closed)
 
@@ -601,6 +701,15 @@ class App(Adw.Application):
                 return False, f"Already {self.state}."
             self.start_recording()
             return None
+        if name == "go":
+            # One key for the whole recording: open, record, stop.
+            if self.state == IDLE and self.bar:
+                self.start_recording()
+            elif self.state == IDLE:
+                self.show_ready()
+            else:
+                self.stop()
+            return True, ""
         if name == "open":
             self.activate()
             return True, ""
@@ -627,6 +736,18 @@ class App(Adw.Application):
         if name == "stop" and (busy or self.state == STARTING):
             self.stop()
             return None if self.state == WORKING else (True, "Cancelled.")
+        if name in ("rewind", "retry") and (busy or self.state in (STARTING, WORKING) and self.take):
+            if name == "retry":
+                self.retry()
+                return None
+            what = rest[0] if rest else ""
+            if what == "choose":
+                self.choose_rewind()
+                return True, "Choose the point on the screen."
+            if what and what != "mark" and not (what.isdigit() and int(what)):
+                return False, "Give a number of seconds, or: rewind mark, or: rewind choose"
+            self.rewind(int(what) if what.isdigit() else what or None)
+            return None
         if not busy:
             return False, "Nothing is recording."
         if name == "pause":
@@ -636,19 +757,9 @@ class App(Adw.Application):
         elif name == "mute":
             self.mute()
             return True, "Muted." if self.muted else "Unmuted."
-        elif name == "restart":
-            self.restart()
-            return None
         elif name == "discard":
             self.discard()
             return True, "Deleted."
-        elif name == "rewind":
-            if rest and rest[0] != "mark" and not rest[0].isdigit():
-                return False, "Give a number of seconds, or: rewind mark"
-            if rest == ["mark"] and not self.take["markers"]:
-                return False, "There is no mark to go back to."
-            self.rewind(rest[0] if rest == ["mark"] else int(rest[0]) if rest else None)
-            return None if rest else (True, "Choose the point on the screen.")
         elif name == "undo":
             if not self.take.can_undo:
                 return False, "There is no rewind to undo."
