@@ -65,7 +65,7 @@ pub fn drawn(face: &Face, size: (u32, u32), scale: f64) -> DrawnFace {
 }
 
 #[derive(Clone, Copy, PartialEq, Default)]
-enum Hand {
+pub enum Hand {
     #[default]
     Away,
     Over,
@@ -229,7 +229,9 @@ impl Sheet {
     fn touch(&self) {
         let (Some(app), Some(window)) = (self.app(), self.native()) else { return };
         let face = app.settings.borrow().face.clone();
-        let area = if self.busy() {
+        // While it is in the hand, take the pointer everywhere. Without a compositor, keep to the shape.
+        let whole = self.busy() && self.display().is_composited();
+        let area = if whole {
             Some((0, 0, i32::MAX))
         } else if face.visible && self.imp().picture.borrow().is_some() && self.width() > 0 {
             let (x, y) = self.goal(&app);
@@ -241,8 +243,14 @@ impl Sheet {
             place::touch(&window, area.map(|(x, y, side)| {
                 let side = if side == i32::MAX { self.width().max(self.height()) } else { side };
                 cairo::RectangleInt::new(x, y, side, side)
-            }));
+            }), radius(&face.shape, face.size));
         }
+    }
+
+    fn holds(&self, app: &App, x: f64, y: f64) -> bool {
+        let ((left, top), face) = (self.goal(app), &app.settings.borrow().face);
+        let inside = |at: f64| (0.0..=face.size).contains(&at);
+        face.visible && self.imp().picture.borrow().is_some() && inside(x - left) && inside(y - top)
     }
 
     fn near_edge(&self, app: &App, x: f64, y: f64) -> bool {
@@ -353,7 +361,7 @@ impl Stage {
         let me = Rc::downgrade(self);
         hover.connect_motion(move |_, x, y| {
             let Some((stage, app)) = me.upgrade().and_then(|s| Some((s.clone(), s.app.upgrade()?))) else { return };
-            if !stage.sheet.busy() {
+            if !stage.sheet.busy() && stage.sheet.holds(&app, x, y) {
                 let edge = stage.sheet.near_edge(&app, x, y);
                 stage.sheet.set_cursor_from_name(Some(if edge { "nwse-resize" } else { "grab" }));
                 stage.stay();

@@ -72,6 +72,7 @@ pub fn run(listener: UnixListener, words: Vec<String>) {
             }
         }
     });
+    place::choose_backend();
     if gtk::init().is_err() {
         eprintln!("Send needs a desktop to show its bar.");
         return;
@@ -96,6 +97,11 @@ pub fn run(listener: UnixListener, words: Vec<String>) {
     }
     app.main.run();
     app.save();
+}
+
+/// Does this desktop show its own window to choose a screen?
+fn asks() -> bool {
+    !keys::on_niri() && env::var_os("WAYLAND_DISPLAY").is_some() && !env::var("SEND_FAKE").is_ok_and(|f| f.contains("screen"))
 }
 
 impl App {
@@ -239,22 +245,7 @@ impl App {
         bar.show_state(self.state.get());
         bar.show();
         let me = self.clone();
-        let started = Cell::new(false);
-        let then = move || {
-            if !started.replace(true) {
-                let me = me.clone();
-                glib::idle_add_local_once(move || me.after_bar());
-            }
-        };
-        // The first picture of the bar is on its way to the screen when this comes.
-        match bar.clock() {
-            Some(clock) => {
-                let once = then.clone();
-                clock.connect_after_paint(move |_| once());
-            }
-            None => then.clone()(),
-        }
-        glib::timeout_add_local_once(Duration::from_millis(400), then);
+        bar.when_drawn(move || me.after_bar());
     }
 
     fn after_bar(self: &Rc<Self>) {
@@ -483,7 +474,7 @@ impl App {
             bar.show_time(0.0, 0.0);
         }
         // Where the desktop asks nothing, count while the screen opens. Else count after the answer.
-        if keys::on_niri() || env::var_os("WAYLAND_DISPLAY").is_none() {
+        if !asks() {
             self.count(settings.countdown, 1.0);
         }
     }
@@ -612,7 +603,7 @@ impl App {
                 self.follow_time();
                 if self.counted.get() {
                     self.go_when_ready();
-                } else if !keys::on_niri() && env::var_os("WAYLAND_DISPLAY").is_some() {
+                } else if asks() {
                     self.count(self.settings.borrow().countdown, 1.0);
                 }
             }

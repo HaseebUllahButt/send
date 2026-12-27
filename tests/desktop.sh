@@ -19,7 +19,7 @@ fi
 work=$(mktemp -d /tmp/dr.XXXXXX)
 mkdir -m 700 "$work/run"; mkdir -p "$work/config/xdg-desktop-portal-wlr" "$work/config/wireplumber/wireplumber.conf.d" "$work/config/xdg-desktop-portal" "$work/portals"
 cat > "$work/sway" <<S
-output HEADLESS-1 resolution 1920x1080 position 0 0 scale ${SCALE:-1.2} bg #7a8b99 solid_color
+output HEADLESS-1 resolution ${SIZE:-1920x1080} position 0 0 scale ${SCALE:-1.2} bg #7a8b99 solid_color
 default_border none
 S
 cat > "$work/config/xdg-desktop-portal-wlr/config" <<S

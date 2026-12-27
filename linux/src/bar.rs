@@ -157,7 +157,13 @@ impl Bar {
 
     pub fn show(&self) {
         self.peg.present();
-        self.pop.popup();
+        if place::layers() {
+            self.pop.popup();
+        } else {
+            // X11 has to move the peg first. The pop-up follows from there.
+            let (pop, peg) = (self.pop.clone(), self.peg.clone());
+            glib::timeout_add_local_once(Duration::from_millis(30), move || if peg.is_visible() { pop.popup() });
+        }
         self.wake();
     }
 
@@ -180,9 +186,20 @@ impl Bar {
         self.peg.destroy();
     }
 
-    /// The frame clock of the bar itself, to measure when it is on the screen.
-    pub fn clock(&self) -> Option<gdk::FrameClock> {
-        self.pill.frame_clock()
+    /// Call this once, after the first picture of the bar left for the screen.
+    pub fn when_drawn(&self, then: impl FnOnce() + 'static) {
+        let then = RefCell::new(Some(then));
+        let frames = Cell::new(0);
+        self.pill.add_tick_callback(move |_, _| {
+            frames.set(frames.get() + 1);
+            if frames.get() < 2 {
+                return glib::ControlFlow::Continue;
+            }
+            if let Some(then) = then.take() {
+                glib::idle_add_local_once(then);
+            }
+            glib::ControlFlow::Break
+        });
     }
 
     // Where it is ----------------------------------------------------------
@@ -202,6 +219,7 @@ impl Bar {
         self.side.set_position(way);
         self.tip.set_position(way);
         self.pop.set_offset(if self.left.get() { 1 } else { -1 }, 0);
+        self.side.set_offset(if self.left.get() { 4 } else { -4 }, 0);
     }
 
     fn edge(&self) -> f64 {
@@ -210,8 +228,7 @@ impl Bar {
 
     fn move_to(&self, x: f64, y: f64) {
         self.at.set((x, y));
-        self.peg.set_margin(Edge::Left, x.round() as i32);
-        self.peg.set_margin(Edge::Top, y.round() as i32);
+        place::move_to(&self.peg, x.round() as i32, y.round() as i32);
     }
 
     /// Drag any part of it. The bar moves under the pointer, so each step adds what is still missing.
@@ -419,7 +436,9 @@ impl Bar {
 
     /// Typing is only possible while something wants it. Else the keys stay with the owner's apps.
     pub fn typing(&self, on: bool) {
-        self.peg.set_keyboard_mode(if on { KeyboardMode::OnDemand } else { KeyboardMode::None });
+        if place::layers() {
+            self.peg.set_keyboard_mode(if on { KeyboardMode::OnDemand } else { KeyboardMode::None });
+        }
     }
 
     fn is_open(&self, what: &str) -> bool {
@@ -487,9 +506,9 @@ impl Bar {
     pub fn show_choices(&self, app: &App) {
         let settings = app.settings.borrow();
         let on = settings.camera != "none";
-        self.camera.say(Kind::Line(if on { glyph::VIDEO } else { glyph::VIDEO_OFF }), if on { "Camera on" } else { "Camera off" });
+        self.camera.say(Kind::Line(if on { glyph::VIDEO } else { glyph::VIDEO_OFF }), if on { "Turn off the camera" } else { "Turn on the camera" });
         let muted = settings.muted || settings.microphone == "none";
-        self.voice.say(Kind::Voice { muted }, if muted { "Microphone off" } else { "Microphone on" });
+        self.voice.say(Kind::Voice { muted }, if muted { "Unmute" } else { "Mute" });
         for (tool, off) in [(&self.camera, !on), (&self.voice, muted)] {
             if off { tool.button.add_css_class("off") } else { tool.button.remove_css_class("off") }
         }

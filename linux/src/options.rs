@@ -115,8 +115,8 @@ impl Pages {
         let s = self.app.settings.borrow().clone();
         let (cameras, microphones) = self.app.devices.borrow().clone();
         for (name, now, first, none, found, set) in [
-            ("Camera", s.camera.clone(), ("auto", "First camera"), "Off", cameras, (|s, id| s.camera = id) as fn(&mut Settings, String)),
-            ("Microphone", s.microphone.clone(), ("default", "The desktop's choice"), "Off", microphones, |s, id| s.microphone = id),
+            ("Camera", s.camera.clone(), ("auto", "Automatic"), "Off", cameras, (|s, id| s.camera = id) as fn(&mut Settings, String)),
+            ("Microphone", s.microphone.clone(), ("default", "Automatic"), "Off", microphones, |s, id| s.microphone = id),
         ] {
             let mut all: Vec<(String, String)> = found.into_iter().map(|d| (d.name, d.id)).collect();
             all.insert(0, (first.1.into(), first.0.into()));
