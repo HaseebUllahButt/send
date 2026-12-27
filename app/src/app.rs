@@ -40,6 +40,8 @@ enum Due {
     After,
     /// The next number, or the end of the count.
     Step,
+    /// The full ring was seen, so it can run out.
+    Ring,
     /// The number is off the screen now, so record.
     Go,
     /// Nobody uses the bar.
@@ -47,6 +49,8 @@ enum Due {
     Tip,
     Hands,
     Glide,
+    /// Some desktops say nothing when a quick drag leaves the bar behind.
+    Lost,
     Time,
     Save,
 }
@@ -168,7 +172,7 @@ pub fn run(listener: UnixListener, words: Vec<String>) {
 
     let app = App {
         settings, state: State::Ready, post, out, me: me.clone(), screens: Vec::new(), due: Vec::new(),
-        shelf: Shelf { host: PopupHost::new(), app: rune.handle(), display: DisplayTarget::Primary, layers: panel::layers() },
+        shelf: Shelf { host: PopupHost::new(), app: rune.handle(), display: DisplayTarget::Primary, layers: panel::layers(), fixed: panel::fixed() },
         bar: Panel::new("send-bar", bar::view, false), tip: Panel::new("send-tip", bar::tip_view, true),
         side: Panel::new("send-side", options::view, false), count: Panel::new("send-count", bar::count_view, true),
         notes: Panel::new("send-words", bar::notes_view, true), hands: Panel::new("send-hands", bar::hands_view, false),
@@ -265,6 +269,9 @@ impl App {
         match what {
             Due::After => self.after_bar(),
             Due::Step => self.step(),
+            Due::Ring => self.count.update(&mut self.shelf, |count| {
+                count.left.set([0.0, 0.0]);
+            }),
             Due::Go => if matches!(self.state, State::Starting | State::Recording) {
                 self.draw_face();
                 self.studio().go();
@@ -276,6 +283,7 @@ impl App {
             Due::Tip => self.open_tip(),
             Due::Hands => self.hands.close(&mut self.shelf),
             Due::Glide => self.glide(),
+            Due::Lost => self.drop_bar(),
             Due::Time => self.show_time(),
             Due::Save => self.save(),
         }
@@ -441,6 +449,7 @@ impl App {
             }
             Say::Inside(inside) => {
                 self.inside = inside;
+                if inside { self.cancel(Due::Lost) } else if self.held.is_some() { self.later(Due::Lost, 0.3) }
                 if inside { self.wake() } else { self.rest() }
             }
             Say::Drag(phase, dx, dy) => self.dragged(phase, dx, dy),
@@ -622,7 +631,7 @@ impl App {
     /// Everything goes, and the camera and microphone are let go. The app waits for the next time.
     fn close(&mut self) {
         self.open = false;
-        for due in [Due::After, Due::Tip, Due::Rest, Due::Hands, Due::Glide] {
+        for due in [Due::After, Due::Tip, Due::Rest, Due::Hands, Due::Glide, Due::Lost] {
             self.cancel(due);
         }
         self.tip.close(&mut self.shelf);
@@ -851,6 +860,7 @@ impl App {
                 self.glide = None;
             }
             (Phase::Move, Some((from, moves))) => {
+                self.cancel(Due::Lost);
                 if !moves && dx.hypot(dy) < 6.0 {
                     return;
                 }
@@ -860,27 +870,31 @@ impl App {
                     self.close_side();
                     self.show_bar();
                 }
-                // The place of the pointer is seen from the bar, which moves too.
-                if !self.bar.is_moving() {
-                    self.at = ((self.at.0 + dx).clamp(0.0, w - bar::WIDE), (self.at.1 + dy).clamp(bar::TIMER, h - bar::TALL));
-                    let place = self.bar_place();
-                    self.bar.put(&mut self.shelf, place);
-                }
+                // While a button is held, niri and COSMIC see the pointer from the place where the bar was at
+                // the press. The others see it from the bar, which moves too.
+                let base = if self.shelf.fixed { from } else if self.bar.is_moving() { return } else { self.at };
+                self.at = ((base.0 + dx).clamp(0.0, w - bar::WIDE), (base.1 + dy).clamp(bar::TIMER, h - bar::TALL));
+                let place = self.bar_place();
+                self.bar.put(&mut self.shelf, place);
             }
-            (_, Some((_, moved))) => {
-                self.held = None;
-                if moved {
-                    self.dropped = Some(Instant::now());
-                    let to = self.nearest(self.is_left(), self.at.1);
-                    self.settings.bar.side = if self.is_left() { "left" } else { "right" }.into();
-                    self.settings.bar.height = ((to.1 + bar::TALL / 2.0) / h) as f64;
-                    self.glide = Some((self.at, to, Instant::now()));
-                    self.changed();
-                    self.glide();
-                }
-            }
+            (_, Some(_)) => self.drop_bar(),
             _ => {}
         }
+    }
+
+    /// Let go: the bar takes the short way to the nearest edge.
+    fn drop_bar(&mut self) {
+        self.cancel(Due::Lost);
+        if !self.held.take().is_some_and(|h| h.1) {
+            return;
+        }
+        self.dropped = Some(Instant::now());
+        let (left, to) = (self.is_left(), self.nearest(self.is_left(), self.at.1));
+        self.settings.bar.side = if left { "left" } else { "right" }.into();
+        self.settings.bar.height = ((to.1 + bar::TALL / 2.0) / self.screen().size.1) as f64;
+        self.glide = Some((self.at, to, Instant::now()));
+        self.changed();
+        self.glide();
     }
 
     /// The short way to the edge.
@@ -1097,14 +1111,13 @@ impl App {
         self.left.0 -= 1;
         self.later(Due::Step, seconds);
         if self.count.is_open() {
-            return self.count.update(&mut self.shelf, move |count| count.start(number, seconds));
+            return self.count.update(&mut self.shelf, move |count| count.number = number);
         }
         let ((w, h), size) = (self.screen().size, bar::COUNT);
         self.count.open(&mut self.shelf, ((w - size) / 2.0, (h - size) / 2.0, size, size), move || {
-            let mut count = Count { number, seconds, left: Live::new([0.0, 1.0]) };
-            count.start(number, seconds);
-            count
+            Count { number, seconds: number as f64 * seconds, left: Live::new([0.0, 1.0]) }
         });
+        self.later(Due::Ring, 0.03);
     }
 
     fn stop_counting(&mut self) {

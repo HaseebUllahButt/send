@@ -318,10 +318,10 @@ fn show(s: &Side, item: Item) -> El {
         Item::Switch(name, on, say) => press(line(name).child(label(name, WORDS)).child(switch(on)), s, say).role("switch").checked(on),
         Item::Pair(name, end) => line(&name).child(label(name, WORDS)).child(value(end)),
         Item::Words(words) => el().key("words").w_full().px(10.0).py(6.0)
-            .child(text(words).font(TextStyle { line_height: 19.0, ..WORDS }).color(look.soft).wrap()),
+            .child(text(words).font(TextStyle { line_height: 19.0, ..WORDS }).color(look.soft).wrap().w_full()),
         Item::Say(words) => row().key("say").w_full().pl(10.0).gap(6.0).items_start()
-            .child(el().grow(1.0).min_w(0.0).py(8.0)
-                .child(text(words).font(TextStyle { line_height: 19.0, ..WORDS }).color(look.ink).wrap()))
+            .child(el().w(WIDE - PAD * 2.0 - 50.0).py(8.0)
+                .child(text(words).font(TextStyle { line_height: 19.0, ..WORDS }).color(look.ink).wrap().w_full()))
             .child(press(el().key("close").label("Close").size(34.0, 34.0).radius(17.0).center()
                 .child(glyph::plain(&glyph::CLOSE, 16.0, look.soft)), s, Say::CloseSide)),
     }

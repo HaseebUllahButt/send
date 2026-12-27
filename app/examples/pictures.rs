@@ -45,7 +45,7 @@ fn make() -> Shot {
     let mut settings = Settings { folder: "/home/me/Videos/Send".into(), notes: "Hello".into(), ..Settings::default() };
     let device = |id: &str, name: &str| Device { id: id.into(), name: name.into() };
     let page = match name.as_str() {
-        "now" => Page::Now, "more" => Page::More, "keys" => Page::Keys, "camera" => Page::Camera,
+        "now" => Page::Now, "more" => Page::More, "keys" | "nokeys" => Page::Keys, "camera" => Page::Camera,
         "words" => Page::Words("The camera stopped. The recording goes on without your face.".into()), _ => Page::Main,
     };
     let keys = [("go", "S"), ("rewind", "Z"), ("retry", "R"), ("toggle", "P"), ("mark", "X"), ("mute", "A")];
@@ -65,7 +65,7 @@ fn make() -> Shot {
         side: Side {
             page, state, cameras: vec![device("a", "Integrated Camera")], microphones: vec![device("b", "Built-in Microphone")],
             windows: vec![], screens: vec!["eDP-1".into()], screen: "eDP-1".into(), takes: vec![],
-            keys: keys.map(|(n, k)| (n, format!("Super+Alt+{k}"))).into(), on_niri: true, has_mark: true, can_undo: true, private: true,
+            keys: if name == "nokeys" { vec![] } else { keys.map(|(n, k)| (n, format!("Super+Alt+{k}"))).into() }, on_niri: true, has_mark: true, can_undo: true, private: true,
             level: 0.35, settings: settings.clone(), out: out.clone(),
         },
         count: Count { number: 3, seconds: 1.0, left: Live::new([0.0, 0.7]) },
@@ -86,8 +86,12 @@ fn view(s: &Shot, cx: &mut Cx<Shot>) -> El {
     let pill = put(bar::bar(&s.bar), left - SHADE, top - SHADE - bar::TIMER, bar::WIDE + SHADE * 2.0, bar::TALL + bar::TIMER + SHADE * 2.0);
     match s.name.as_str() {
         "ready" | "recording" | "faded" => desk.child(pill),
+        // The buttons only answer inside the app, so the light spot of the pointer is drawn here.
         "tip" => desk.child(pill)
+            .child(put(el().size(40.0, 40.0).radius(20.0).fill(send_app::theme::look().lift), left + 4.0, top + bar::middle(1) - 20.0, 40.0, 40.0))
             .child(put(bar::tip(&s.tip), left - 10.0 - bar::TIP.0, top + bar::middle(1) - 16.0, bar::TIP.0, bar::TIP.1)),
+        "notes" => desk.child(put(bar::notes(&bar::Notes { words: "Say hello.\nShow the list, then open one item and explain what each part of it does.\nThank them.".into() }),
+            -12.0, 0.0, bar::NOTES + SHADE * 2.0, 160.0)),
         "count" => desk.child(put(bar::count(&s.count), (w - bar::COUNT) / 2.0, (h - bar::COUNT) / 2.0, bar::COUNT, bar::COUNT)),
         "face" => {
             let (x, y) = s.stage.place();

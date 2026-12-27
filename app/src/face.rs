@@ -157,7 +157,7 @@ pub fn stage(s: &Stage) -> El {
         })
         .box_shadow(Shadow { x: 0.0, y: 4.0, blur: 22.0, spread: 0.0, color: Color::BLACK.alpha(0.34), inset: false })
         .child(el().w_full().h_full().radius(corner).native_surface(&s.frames, SurfaceFit::Fill))
-        .child(el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).radius(corner).border(1.5, Color::WHITE.alpha(0.9)))
+        .child(el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).radius(corner).border(2.0, Color::WHITE))
         .on_pointer_move_local(|s: &mut Stage, p: PointerEvent, tx: &mut Tx| {
             let edge = s.near_edge(p.x, p.y);
             if s.hand != Hand::Away || edge == s.edge { tx.live_only() } else { s.edge = edge }

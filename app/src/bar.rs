@@ -4,7 +4,7 @@ use crate::app::State;
 use crate::glyph;
 use crate::say::{Out, Say};
 use crate::theme::{self, SHADE, letters, look, sheet};
-use rune::{Cx, Curve, Easing, El, LineCap, Live, Shape, TextStyle, canvas, col, el, row, text};
+use rune::{Cx, Curve, Easing, El, Live, Shape, TextStyle, canvas, col, el, row, text};
 
 pub const WIDE: f32 = 48.0;
 const TOOL: f32 = 40.0;
@@ -56,7 +56,7 @@ fn button(s: &Bar, index: usize, picture: El, on: bool, say: Say) -> El {
         .radius(TOOL / 2.0).center()
         .on_hover_change(move |_: &mut Bar, over, _| hover(Say::Tip(over.then_some(index))))
         .on_drag(move |_: &mut Bar, d, _| drag(Say::Drag(d.phase, d.dx, d.dy)))
-        .child(picture.opacity(if on { 1.0 } else { 0.32 })).disabled(!on);
+        .child(picture.opacity(if on { 1.0 } else { 0.32 }));
     if !on {
         return made;
     }
@@ -123,9 +123,10 @@ pub fn tip_view(s: &Tip, _: &mut Cx<Tip>) -> El {
     tip(s)
 }
 
-/// 3, 2, 1, with a ring that runs out.
+/// 3, 2, 1, with one ring that runs out.
 pub struct Count {
     pub number: u32,
+    /// How long the whole count takes.
     pub seconds: f64,
     pub left: Live<[f32; 2]>,
 }
@@ -136,32 +137,24 @@ pub fn count(s: &Count) -> El {
     let (white, ink) = (rune::Color::WHITE, rune::Color::srgb(0x17171b));
     let middle = COUNT / 2.0;
     let ring = |color| {
-        let points: Vec<[f32; 2]> = (0..=120).map(|n| {
-            let turn = n as f32 / 120.0 * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2;
+        let points: Vec<[f32; 2]> = (0..=60).map(|n| {
+            let turn = n as f32 / 60.0 * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2;
             [middle + 82.0 * turn.cos(), middle + 82.0 * turn.sin()]
         }).collect();
-        points.windows(2).fold(Shape::with_capacity(120), |shape, p| shape.line(p[0], p[1], 3.0, LineCap::Round, color))
+        Shape::new().stroke(points, 3.0, color)
     };
     let mut made = el().w_full().h_full().center()
         .child(el().size(184.0, 184.0).radius(92.0).fill(ink.alpha(0.86)).pin(Some(8.0), Some(8.0), None, None))
-        .child(canvas(ring(white.alpha(0.16))).size(COUNT, COUNT).pin(Some(0.0), Some(0.0), None, None));
+        .child(el().size(167.0, 167.0).radius(83.5).border(3.0, white.alpha(0.16)).pin(Some(16.5), Some(16.5), None, None));
     if theme::moves() {
         made = made.child(canvas(ring(white)).key("ring").size(COUNT, COUNT).pin(Some(0.0), Some(0.0), None, None)
             .live_trim(s.left.smooth_with(Curve::tween(s.seconds as f32, Easing::LINEAR))));
     }
-    made.child(text(s.number.to_string()).key(format!("n{}", s.number)).font(letters(88.0, 500.0)).color(white))
+    made.child(text(s.number.to_string()).key("number").font(letters(88.0, 500.0)).color(white))
 }
 
 pub fn count_view(s: &Count, _: &mut Cx<Count>) -> El {
     count(s)
-}
-
-impl Count {
-    pub fn start(&mut self, number: u32, seconds: f64) {
-        (self.number, self.seconds) = (number, seconds);
-        self.left.snap([0.0, 1.0]);
-        self.left.set([0.0, 0.0]);
-    }
 }
 
 /// The owner's notes while they talk.
@@ -181,7 +174,7 @@ pub fn high(words: &str, wide: f32, size: f32) -> f32 {
 pub fn notes(s: &Notes) -> El {
     let look = look();
     sheet(col().w_full().h_full().px(18.0).py(14.0)
-        .child(text(s.words.clone()).font(TextStyle { line_height: 22.0, ..letters(15.0, 400.0) }).color(look.ink).wrap()), 14.0)
+        .child(text(s.words.clone()).font(TextStyle { line_height: 22.0, ..letters(15.0, 400.0) }).color(look.ink).wrap().w_full()), 14.0)
 }
 
 pub fn notes_view(s: &Notes, _: &mut Cx<Notes>) -> El {

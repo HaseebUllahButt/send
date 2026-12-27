@@ -22,10 +22,17 @@ pub struct Shelf {
     pub app: AppHandle<Idle>,
     pub display: DisplayTarget,
     pub layers: bool,
+    /// See `fixed`.
+    pub fixed: bool,
 }
 
 fn gnome() -> bool {
     env::var("XDG_CURRENT_DESKTOP").is_ok_and(|d| d.to_uppercase().contains("GNOME"))
+}
+
+/// During a drag, does this desktop count from where the window was at the press?
+pub fn fixed() -> bool {
+    env::var("XDG_CURRENT_DESKTOP").is_ok_and(|d| d.to_uppercase().contains("COSMIC")) || crate::keys::on_niri()
 }
 
 /// Can windows be layers here? GNOME has none, and X11 needs none.
