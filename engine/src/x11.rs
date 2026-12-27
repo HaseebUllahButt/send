@@ -40,3 +40,13 @@ pub fn monitor(name: &str) -> Result<Option<[i32; 4]>> {
     let chosen = places.iter().find(|p| p.0 == name).or_else(|| places.iter().find(|p| p.1)).or(places.first());
     Ok(chosen.map(|p| p.2))
 }
+
+/// Does this X11 desktop draw see-through windows? True when it cannot be asked.
+pub fn composited() -> bool {
+    let ask = || -> Result<bool> {
+        let (link, screen) = x11rb::connect(None)?;
+        let name = link.intern_atom(false, format!("_NET_WM_CM_S{screen}").as_bytes())?.reply()?.atom;
+        Ok(link.get_selection_owner(name)?.reply()?.owner != x11rb::NONE)
+    };
+    ask().unwrap_or(true)
+}

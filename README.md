@@ -4,11 +4,18 @@ Records your whole screen, your face and your voice. Your face sits on the scree
 
 ## Install on Linux
 
-    git clone https://github.com/HaseebUllahButt/send
+Download `send-linux-x86_64.tar.gz` from the releases page and unpack it. Then run:
+
     send/install.sh
 
+With the GitHub command line tool, this does all of it:
+
+    gh release download -R HaseebUllahButt/send -p '*linux*' -O - | tar xz && send/install.sh
+
 It says which packages are missing and asks before it adds them. Run it again to update.
-To remove it: `send/install.sh --remove`. Your recordings stay.
+To remove Send: `send/install.sh --remove`. Your recordings stay.
+
+To build it yourself, clone this repository and run `./install.sh`. The first build takes some minutes.
 
 ## Record
 
@@ -47,7 +54,7 @@ If one of these keys is in use on your computer, Send takes a free one. The gear
 | --- | --- |
 | niri | Tested. The bar, tips, countdown and notes are not in the video |
 | Sway | Tested. This desktop cannot keep the bar out of a video, so the bar goes away while you record. Move the mouse to its place to use it |
-| X11 | XX |
+| X11 | Tested on a small X server with the picom compositor. The bar goes away while you record, as on Sway. Without a compositor Send does not open, and says so |
 | Hyprland, KDE Plasma | Expected to work like Sway, not tested |
 | GNOME | GNOME does not let an app place its windows, so Send runs through X11 there. Expected to work, not tested |
 | macOS | Not ready yet |

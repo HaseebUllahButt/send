@@ -39,6 +39,12 @@ fn main() {
         other => say((false, format!("Send does not know \"{other}\". Try: send help"))),
     }
 
+    if env::var_os("WAYLAND_DISPLAY").is_none() && !send_engine::composited() {
+        let why = "Send needs see-through windows. Start a compositor such as picom, then open Send again.";
+        let _ = process::Command::new("notify-send").args(["Send", why]).status();
+        say((false, why.into()));
+    }
+
     // Become the app. The command returns at once, or for "start" when it records.
     let path = socket();
     let _ = fs::remove_file(&path);

@@ -59,7 +59,7 @@ code=0
 env -u NIRI_SOCKET -u DISPLAY -u WAYLAND_DISPLAY -u HYPRLAND_INSTANCE_SIGNATURE -u PULSE_SERVER -u DBUS_SESSION_BUS_ADDRESS \
   XDG_RUNTIME_DIR="$work/run" XDG_CONFIG_HOME="$work/config" XDG_DATA_HOME="$work/data" HOME="$work" \
   XDG_CURRENT_DESKTOP=sway XDG_SESSION_TYPE=wayland WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 \
-  XDG_DESKTOP_PORTAL_DIR="$work/portals" PYTHONPATH="$here/linux" GSETTINGS_BACKEND=memory NO_AT_BRIDGE=1 \
+  XDG_DESKTOP_PORTAL_DIR="$work/portals" GSETTINGS_BACKEND=memory NO_AT_BRIDGE=1 \
   dbus-run-session -- bash "$work/inside.sh" "$@" || code=$?
 if [ -n "${KEEP:-}" ]; then echo "kept $work"; else fusermount3 -uq "$work/run/doc" "$work/run/gvfs" 2>/dev/null || true; rm -rf "$work"; fi
 exit $code

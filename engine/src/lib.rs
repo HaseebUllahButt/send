@@ -21,6 +21,7 @@ pub use send_core::{Settings, TakeInfo};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 pub use studio::Studio;
+pub use x11::composited;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Device {
