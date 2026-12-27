@@ -6,7 +6,6 @@ encode, and joins the plain sound to the exact sample. That is why a join has no
 frame, no click and no drift.
 """
 
-import array
 import json
 import os
 import shutil
@@ -15,10 +14,8 @@ import time
 from pathlib import Path
 
 from . import encoder
-from .audio import CAPS, FRAME, RATE
+from .audio import CAPS, FRAME, RATE, fade_in, fade_out
 from .gst import Gst, Pipeline
-
-FADE = RATE // 200  # 5 ms at each side of a join, so it cannot click
 
 
 class Take:
@@ -273,20 +270,12 @@ class _Sound:
         if self.file:
             self.file.seek(start)
 
-    def read(self, size, fade_in, fade_out):
+    def read(self, size, first, last):
         data = self.file.read(size) if self.file else b""
         data += bytes(size - len(data))
-        if not (fade_in or fade_out):
-            return data
-        values = array.array("h", data)
-        last = len(values) // 2 - 1
-        for n in range(min(FADE, last)):
-            for side in (0, 1):
-                if fade_in:
-                    values[2 * n + side] = values[2 * n + side] * n // FADE
-                if fade_out:
-                    values[2 * (last - n) + side] = values[2 * (last - n) + side] * n // FADE
-        return values.tobytes()
+        if first:
+            data = fade_in(data)
+        return fade_out(data) if last else data
 
     def close(self):
         if self.file:

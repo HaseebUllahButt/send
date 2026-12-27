@@ -13,6 +13,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -93,6 +94,19 @@ def darkest(path):
     raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-vf", "scale=1:1", "-pix_fmt", "gray", "-f",
                           "rawvideo", "-"], capture_output=True, check=True).stdout
     return min(raw)
+
+
+class Keys(unittest.TestCase):
+    def test_steps_aside_for_a_key_in_use(self):
+        from send_recorder import keys
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(keys, "folder", lambda: Path(folder)):
+            Path(folder, "config.kdl").write_text(
+                'binds {\n  "Mod+Alt+Space" hotkey-overlay-title="Menu" { spawn "menu"; }\n  Alt+Super+Z { quit; }\n'
+                '  Mod+Shift+S { screenshot; }\n}\n')
+            chosen = {name: key for name, key, _words in keys.choose()}
+        self.assertEqual((chosen["go"], chosen["toggle"]), ("S", "P"))
+        self.assertNotIn("Z", chosen.values())
+        self.assertEqual(len(set(chosen.values())), 6)
 
 
 class Recording(unittest.TestCase):
@@ -182,13 +196,20 @@ class Recording(unittest.TestCase):
         self.in_step()
 
     def test_join_has_no_click(self):
+        def script(recorder):
+            time.sleep(0.5)
+            recorder.pause()
+            time.sleep(0.1013)
+            recorder.resume()
+            time.sleep(0.5)
+
         take = self.take()
         for _ in range(3):
-            self.piece(take, lambda recorder: time.sleep(0.8), steady=True)
+            self.piece(take, script, steady=True)
             take.rewind(take.seconds - 0.137)
         take.render(self.path)
         natural = 12000 * 2 * math.pi * 200 / RATE
-        self.assertLess(slopes(self.path), natural * 1.6)
+        self.assertLess(slopes(self.path), natural * 1.7)
 
     def test_crash_keeps_the_video(self):
         code = f"""

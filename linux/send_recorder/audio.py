@@ -1,5 +1,6 @@
 """Microphone and computer sound, mixed into one track."""
 
+import array
 import math
 import os
 
@@ -9,6 +10,29 @@ RATE = 48000
 FRAME = 4  # two channels, two bytes each
 FAKE = os.environ.get("SEND_FAKE", "")
 CAPS = f"audio/x-raw,format=S16LE,rate={RATE},channels=2,layout=interleaved"
+
+
+FADE = RATE // 200  # 5 ms at each side of a cut, so it cannot click
+
+
+def fade_in(data, risen=0):
+    """Fade the start in. `risen` says how many pieces have already had their fade."""
+    values = array.array("h", data)
+    for n in range(min(len(values) // 2, FADE - risen)):
+        for side in (0, 1):
+            values[2 * n + side] = values[2 * n + side] * (risen + n) // FADE
+    return values.tobytes()
+
+
+def fade_out(data):
+    values = array.array("h", data)
+    pairs = len(values) // 2
+    length = min(FADE, pairs)
+    for n in range(length):
+        for side in (0, 1):
+            at = 2 * (pairs - 1 - n) + side
+            values[at] = values[at] * n // length
+    return values.tobytes()
 
 
 class AudioCapture:

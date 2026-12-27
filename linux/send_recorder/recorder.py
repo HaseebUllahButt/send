@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 
 from . import encoder
-from .audio import CAPS, FRAME, RATE
+from .audio import CAPS, FADE, FRAME, RATE, fade_in, fade_out
 from .gst import Gst, Pipeline, now
 
 
@@ -54,6 +54,8 @@ class Recorder:
         self.timeline = Timeline()
         self.lock = threading.RLock()
         self.samples = 0  # pieces of sound written so far
+        self.sent = 0  # and how much of that has left for the file
+        self.tail, self.risen = b"", FADE
         self.part_seen = -1
         self.frames = 0
         self.dropped = 0
@@ -128,6 +130,7 @@ class Recorder:
             length = self.timeline.length()
             with self.lock:
                 self._silence_until(length)
+                self._end_of_part(False)
             while self.frames < round(length * self.fps):
                 self._push_frame()
             for source in (self.video, self.audio, self.bubble):
@@ -216,11 +219,14 @@ class Recorder:
                     continue
                 place = round((before + start + first / RATE - begin) * RATE)
                 gap = place - self.samples
+                if index != self.part_seen and self.part_seen >= 0:
+                    self._end_of_part(True)
                 # Inside one part, a few milliseconds of jitter is not a gap.
                 if index != self.part_seen or abs(gap) > RATE // 50:
                     if gap > 0:
-                        self._push_sound(bytes(gap * FRAME))
+                        self._push_silence(gap)
                     elif gap < 0:
+                        self._end_of_part(True)
                         first -= gap
                     self.part_seen = index
                 if last > first:
@@ -229,14 +235,37 @@ class Recorder:
     def _silence_until(self, length):
         gap = round(length * RATE) - self.samples
         if gap > 0:
-            self._push_sound(bytes(gap * FRAME))
+            self._push_silence(gap)
+
+    def _push_silence(self, count):
+        self._end_of_part(True)
+        self.samples += count
+        self._send_sound(bytes(count * FRAME))
 
     def _push_sound(self, data):
-        buffer = Gst.Buffer.new_wrapped(data)
+        """Add sound. The last 5 ms are held back, so a cut can fade them out."""
+        self.samples += len(data) // FRAME
+        if self.risen < FADE:
+            data, self.risen = fade_in(data, self.risen), self.risen + len(data) // FRAME
+        data = self.tail + data
+        cut = max(0, len(data) - FADE * FRAME)
+        self.tail = data[cut:]
+        self._send_sound(data[:cut])
+
+    def _end_of_part(self, soft):
+        """Send what was held back. At a cut (soft) it fades out, and the next sound fades in: no click."""
+        self._send_sound(fade_out(self.tail) if soft else self.tail)
+        self.tail = b""
+        self.risen = 0 if soft else FADE
+
+    def _send_sound(self, data):
         count = len(data) // FRAME
-        buffer.pts = buffer.dts = self.samples * Gst.SECOND // RATE
+        if not count:
+            return
+        buffer = Gst.Buffer.new_wrapped(data)
+        buffer.pts = buffer.dts = self.sent * Gst.SECOND // RATE
         buffer.duration = count * Gst.SECOND // RATE
-        self.samples += count
+        self.sent += count
         self.sound_file.write(data)
         self.audio.emit("push-buffer", buffer)
 

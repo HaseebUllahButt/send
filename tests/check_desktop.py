@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 
 os.environ["SEND_FAKE"] = "camera,mic"
-os.environ["SEND_FAKE_CAMERA"] = "videotestsrc is-live=true pattern=red"
+os.environ["SEND_FAKE_CAMERA"] = "videotestsrc is-live=true pattern=blue"
 
 
 def app(*words):
@@ -42,19 +42,19 @@ def pointer(*lines):
 
 
 def faces(path, second):
-    """Boxes of red in the frame at this second: [(left, top, right, bottom)] in 480x270."""
+    """Boxes of blue in the frame at this second: [(left, top, right, bottom)] in 480x270."""
     raw = subprocess.run(["ffmpeg", "-v", "error", "-ss", str(second), "-i", str(path), "-frames:v", "1", "-vf",
                           "scale=480:270", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"], capture_output=True).stdout
-    red = {(i // 3 % 480, i // 3 // 480) for i in range(0, len(raw), 3) if raw[i] > 150 and raw[i + 1] < 90}
+    blue = {(i // 3 % 480, i // 3 // 480) for i in range(0, len(raw), 3) if raw[i + 2] > 150 and raw[i] < 90}
     boxes = []
-    while red:
-        heap, seen = [red.pop()], []
+    while blue:
+        heap, seen = [blue.pop()], []
         while heap:
             x, y = heap.pop()
             seen.append((x, y))
             for near in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
-                if near in red:
-                    red.remove(near)
+                if near in blue:
+                    blue.remove(near)
                     heap.append(near)
         if len(seen) > 30:
             xs, ys = [p[0] for p in seen], [p[1] for p in seen]

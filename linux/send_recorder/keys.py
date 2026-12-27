@@ -9,9 +9,9 @@ from pathlib import Path
 
 from . import screen
 
-# command, key, words
-KEYS = (("go", "S", "Open Send, record, stop"), ("rewind", "Z", "Rewind"), ("retry", "R", "Retry"),
-        ("toggle", "Space", "Pause"), ("mark", "X", "Mark this point"), ("mute", "A", "Mute"))
+# command, key, words, keys to use instead when the settings already use the first one
+KEYS = (("go", "S", "Open Send, record, stop", "VO"), ("rewind", "Z", "Rewind", "BW"), ("retry", "R", "Retry", "TN"),
+        ("toggle", "Space", "Pause", "PC"), ("mark", "X", "Mark this point", "KM"), ("mute", "A", "Mute", "UQ"))
 INCLUDE = 'include "./cfg/send.kdl" // Send: side bar and shortcuts'
 
 
@@ -27,11 +27,21 @@ def command():
     return "send"
 
 
+def choose():
+    """(command, key, words) with keys that the other niri settings do not use."""
+    used, chosen = _used(), []
+    for name, key, words, spare in KEYS:
+        key = next((k for k in (key, *spare) if k.lower() not in used), None)
+        if key:
+            chosen.append((name, key, words))
+    return chosen
+
+
 def niri_text():
     lines = ["// Made by Send. It keeps the controls out of your videos and adds the shortcut keys.",
              "// To remove it: send niri remove", "",
              "layer-rule {", '    match namespace="^send-private$"', '    block-out-from "screencast"', "}", "", "binds {"]
-    for name, key, words in KEYS:
+    for name, key, words in choose():
         lines.append(f'    Mod+Alt+{key} repeat=false hotkey-overlay-title="Send: {words}" '
                      f'{{ spawn "{command()}" "{name}"; }}')
     return "\n".join(lines + ["}", ""])
@@ -62,23 +72,21 @@ def _valid():
     return done.returncode == 0, done.stderr
 
 
-def _taken():
-    """Keys of ours that another niri file already uses."""
-    ours = {f"mod+alt+{key.lower()}" for _name, key, _words in KEYS}
+def _used():
+    """The keys that other niri files already use together with Super+Alt."""
     used = set()
-    for file in folder().rglob("*.kdl"):
+    for file in folder().glob("**/*.kdl"):
         if file.name == "send.kdl":
             continue
         try:
-            for line in file.read_text(errors="replace").splitlines():
-                found = re.match(r"\s*([A-Za-z0-9_+]+)\s.*[{]", line)
-                if found:
-                    parts = found.group(1).lower().replace("super", "mod").split("+")
-                    used.add("+".join(sorted(parts[:-1], key=("mod", "alt").index) + parts[-1:])
-                             if set(parts[:-1]) == {"mod", "alt"} else "")
+            text = file.read_text(errors="replace")
         except OSError:
             continue
-    return sorted(ours & used)
+        for keys in re.findall(r'^\s*"?([A-Za-z0-9_+]+)"?\s[^{\n]*[{]', text, re.M):
+            *held, key = keys.lower().replace("super", "mod").replace("win", "mod").split("+")
+            if set(held) == {"mod", "alt"}:
+                used.add(key)
+    return used
 
 
 def add_to_niri():
@@ -89,9 +97,6 @@ def add_to_niri():
     good, _why = _valid()
     if not good:
         return False, "Your niri settings already have an error, so nothing was changed. Run: niri validate"
-    clash = _taken()
-    if clash:
-        return False, f"These keys are already used in your niri settings: {', '.join(clash)}. Nothing was changed."
     before = config.read_text()
     had = extra.read_text() if extra.exists() else None
     extra.parent.mkdir(exist_ok=True)
