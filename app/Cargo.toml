@@ -1,0 +1,20 @@
+[package]
+name = "send-app"
+description = "Records your screen, your face and your voice"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+name = "send_app"
+
+[[bin]]
+name = "send-app"
+path = "src/main.rs"
+
+[dependencies]
+send-core.workspace = true
+send-engine.workspace = true
+# Pre-release, so it stays at one exact revision.
+rune = { git = "https://github.com/anomalyco/rune.git", rev = "5d64650d7f527df6bad3a53cda6dcf4b172913a8" }
+gst = { package = "gstreamer", version = "0.25" }
+libc = "0.2"

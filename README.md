@@ -60,7 +60,9 @@ It uses the graphics card to make the video when it can, and the processor when 
 
 ## Packages
 
-GTK 4.14 or newer, gtk4-layer-shell, GStreamer 1.20 or newer with its good, bad, ugly and libav parts, and the PipeWire part of GStreamer. To build it: Rust 1.88 or newer.
+GStreamer 1.20 or newer with its good, bad, ugly and libav parts, the PipeWire part of GStreamer, and a Vulkan driver for the graphics card. To build it: Rust 1.88 or newer.
+
+The windows are drawn with [Rune](https://github.com/anomalyco/rune). Rune is not released yet, so Send uses one fixed version of it.
 
 ## Licence
 
