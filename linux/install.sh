@@ -43,20 +43,22 @@ ask() { # question: yes unless the answer is no. No terminal means no.
 # The packages that Send uses, for each family of systems. The second list is only to build it.
 if command -v pacman >/dev/null; then
   add="pacman -S --needed"
-  use="gtk4 gtk4-layer-shell gst-plugins-base gst-plugins-good gst-plugins-bad-libs gst-plugins-ugly gst-libav gst-plugin-pipewire gst-plugin-va"
-  build="rust pkgconf gcc"
+  use="vulkan-icd-loader gst-plugins-base gst-plugins-good gst-plugins-bad-libs gst-plugins-ugly gst-libav gst-plugin-pipewire gst-plugin-va xdg-desktop-portal-gtk"
+  build="git rust pkgconf gcc"
+  # A graphics driver that works on every computer, when there is none.
+  ls /usr/share/vulkan/icd.d/*.json >/dev/null 2>&1 || use="$use vulkan-swrast"
 elif command -v dnf >/dev/null; then
   add="dnf install --skip-unavailable"
-  use="gtk4 gtk4-layer-shell gstreamer1-plugins-base gstreamer1-plugins-good gstreamer1-plugins-bad-free gstreamer1-plugins-ugly gstreamer1-plugin-openh264 gstreamer1-plugin-libav pipewire-gstreamer"
-  build="cargo gcc gtk4-devel gtk4-layer-shell-devel gstreamer1-devel gstreamer1-plugins-base-devel"
+  use="vulkan-loader mesa-vulkan-drivers gstreamer1-plugins-base gstreamer1-plugins-good gstreamer1-plugins-bad-free gstreamer1-plugins-ugly gstreamer1-plugin-openh264 gstreamer1-plugin-libav pipewire-gstreamer xdg-desktop-portal-gtk"
+  build="git cargo gcc gstreamer1-devel gstreamer1-plugins-base-devel"
 elif command -v apt-get >/dev/null; then
   add="apt-get install"
-  use="libgtk-4-1 libgtk4-layer-shell0 gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav gstreamer1.0-pipewire"
-  build="cargo gcc pkg-config libgtk-4-dev libgtk4-layer-shell-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev"
+  use="libvulkan1 mesa-vulkan-drivers gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav gstreamer1.0-pipewire xdg-desktop-portal-gtk"
+  build="git cargo gcc pkg-config libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev"
 elif command -v zypper >/dev/null; then
   add="zypper install"
-  use="gtk4-layer-shell gstreamer-plugins-base gstreamer-plugins-good gstreamer-plugins-bad gstreamer-plugins-ugly gstreamer-plugins-libav gstreamer-plugin-pipewire"
-  build="cargo gcc gtk4-devel gtk4-layer-shell-devel gstreamer-devel gstreamer-plugins-base-devel"
+  use="libvulkan1 gstreamer-plugins-base gstreamer-plugins-good gstreamer-plugins-bad gstreamer-plugins-ugly gstreamer-plugins-libav gstreamer-plugin-pipewire xdg-desktop-portal-gtk"
+  build="git cargo gcc gstreamer-devel gstreamer-plugins-base-devel"
 else
   add="" use="" build=""
 fi
@@ -82,10 +84,10 @@ if [ -z "$program" ] && [ -x "$here/send-app" ]; then
 fi
 if [ -z "$program" ]; then
   root=$(dirname "$here")
-  can_build() { command -v cargo >/dev/null && pkg-config --exists gtk4 gtk4-layer-shell-0 gstreamer-app-1.0; }
+  can_build() { command -v cargo >/dev/null && command -v git >/dev/null && pkg-config --exists gstreamer-app-1.0 gstreamer-video-1.0; }
   can_build || get "Send is built on this computer. That needs these packages:" "$use $build" || true
   can_build || { echo "Send cannot be built yet. Add the packages above, then run this again."; exit 1; }
-  echo "Building Send. The first time takes a minute or two."
+  echo "Building Send. The first time takes some minutes."
   cargo build --release --quiet --manifest-path "$root/Cargo.toml" -p send-app -p send
   program=${CARGO_TARGET_DIR:-$root/target}/release
 fi

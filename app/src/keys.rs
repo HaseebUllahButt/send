@@ -72,9 +72,15 @@ fn text(folder: &Path, command: &str) -> String {
         "layer-rule {".into(), "    match namespace=\"^send-private$\"".into(),
         "    block-out-from \"screencast\"".into(), "}".into(), String::new(), "binds {".into(),
     ];
+    let used = used(folder);
     for (name, key, words) in choose(folder) {
-        lines.push(format!(
-            "    Mod+Alt+{key} repeat=false hotkey-overlay-title=\"Send: {words}\" {{ spawn \"{command}\" \"{name}\"; }}"));
+        let mut bind = |key: &str, title: String| lines.push(format!(
+            "    Mod+Alt+{key} repeat=false hotkey-overlay-title={title} {{ spawn \"{command}\" \"{name}\"; }}"));
+        bind(key, format!("\"Send: {words}\""));
+        // P is easy to remember for pause, so it works too.
+        if name == "toggle" && key != "P" && !used.contains("p") {
+            bind("P", "null".into());
+        }
     }
     lines.extend(["}".into(), String::new()]);
     lines.join("\n")
@@ -154,9 +160,13 @@ mod tests {
         fs::write(folder.join("config.kdl"), "binds {\n  \"Mod+Alt+Space\" hotkey-overlay-title=\"Menu\" { spawn \"menu\"; }\n  \
                   Alt+Super+Z { quit; }\n  Mod+Shift+S { screenshot; }\n}\n").unwrap();
         let chosen = choose(&folder);
+        let first = text(&folder, "send");
+        fs::write(folder.join("config.kdl"), "").unwrap();
+        let free = text(&folder, "send");
         fs::remove_dir_all(&folder).unwrap();
         let key = |name| chosen.iter().find(|c| c.0 == name).unwrap().1;
         assert_eq!((key("go"), key("toggle"), key("rewind")), ("S", "P", "B"));
         assert_eq!(chosen.iter().map(|c| c.1).collect::<HashSet<_>>().len(), 6);
+        assert_eq!((first.matches("\"toggle\"").count(), free.matches("\"toggle\"").count()), (1, 2), "Space and P both pause");
     }
 }

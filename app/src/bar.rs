@@ -164,11 +164,23 @@ pub struct Notes {
 
 pub const NOTES: f32 = 420.0;
 
-/// How high these words are in a box this wide, with room to spare.
+/// How high these words are in a box this wide, with room to spare. Whole words go to the next line.
 pub fn high(words: &str, wide: f32, size: f32) -> f32 {
-    let fit = (wide / (size * 0.5)).max(1.0);
-    let lines: f32 = words.lines().map(|l| (l.chars().count() as f32 / fit).ceil().max(1.0)).sum();
-    lines.max(1.0) * size * 1.45
+    let fit = (wide / (size * 0.54)).max(1.0) as usize;
+    let mut lines = 0;
+    for line in words.lines() {
+        let mut used = 0;
+        lines += 1;
+        for word in line.split(' ').map(|w| w.chars().count()) {
+            if used > 0 && used + 1 + word > fit {
+                (lines, used) = (lines + 1, 0);
+            }
+            used += word + usize::from(used > 0);
+            lines += used.saturating_sub(1) / fit;
+            used = if used > fit { used % fit } else { used };
+        }
+    }
+    lines.max(1) as f32 * size * 1.45
 }
 
 pub fn notes(s: &Notes) -> El {

@@ -69,7 +69,7 @@ fn main() {
     let _ = fs::remove_file(&path);
 }
 
-/// For the installer: the GStreamer parts that this computer does not have.
+/// For the installer: the parts that this computer does not have.
 fn missing() -> Vec<&'static str> {
     if gst::init().is_err() {
         return vec!["gstreamer"];
@@ -79,7 +79,13 @@ fn missing() -> Vec<&'static str> {
         &["pipewiresrc"], &["v4l2src"], &["pulsesrc"], &["mp4mux"], &["h264parse"], &["aacparse"], &["jpegdec"],
         &["ximagesrc"], &["x264enc", "openh264enc"], &["avenc_aac", "fdkaacenc", "voaacenc"],
     ];
-    needed.iter().filter(|all| lost(all)).map(|all| all[0]).collect()
+    let mut missing: Vec<_> = needed.iter().filter(|all| lost(all)).map(|all| all[0]).collect();
+    let drivers = ["/usr/share", "/usr/local/share", "/etc", "/run/opengl-driver/share"];
+    let found = |place: &&str| fs::read_dir(format!("{place}/vulkan/icd.d")).is_ok_and(|mut files| files.next().is_some());
+    if !drivers.iter().any(|place| found(&place)) {
+        missing.push("vulkan");
+    }
+    missing
 }
 
 /// The app outlives the terminal, so its words go to a file.

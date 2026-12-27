@@ -24,32 +24,32 @@ While you record, the bar has:
 | Button | Key on niri | What it does |
 | --- | --- | --- |
 | Stop | Super+Alt+S | Finish and show the video |
-| Pause | Super+Alt+Space | Pause, and continue |
+| Pause | Super+Alt+Space or Super+Alt+P | Pause, and continue |
 | Rewind | Super+Alt+Z | Go back 5 seconds and record on. Press again to go further |
 | Retry | Super+Alt+R | Start again. The old take is kept |
-| More | | Mark a point (Super+Alt+X), mute (Super+Alt+A), undo, notes, delete |
+| Gear | | Mute (Super+Alt+A), mark a point (Super+Alt+X), undo, notes, delete |
 
 The bar fades when you do not use it. Drag it to the other side of the screen if it is in the way.
 Drag your face to move it. Drag its edge to change its size. Rest the pointer on it for the shape, mirror and hide buttons.
 
-If one of these keys is in use on your computer, Send takes a free one. **Settings, More, Shortcut keys** shows yours.
+If one of these keys is in use on your computer, Send takes a free one. The gear, **More**, **Shortcut keys** shows yours.
 
 ## Good to know
 
 - **Size limit.** The default is 100 MB. A 5 minute video stays under it.
-- **Notes.** Write them in Settings. While you record, open them from More. On niri, the video does not show them.
+- **Notes.** Press the gear, More, Notes. On niri you can open them while you record, and the video does not show them.
 - **Crash.** The video up to that moment is safe. Send saves it the next time you open it.
-- **An area or one window.** Settings, More, Record.
+- **An area or one window.** Press the gear, More, Record.
 
 ## What works where
 
 | Desktop | State |
 | --- | --- |
 | niri | Tested. The bar, tips, countdown and notes are not in the video |
-| Sway | Tested. This desktop cannot hide the bar, so the bar is in the video |
-| X11 | Tested on a plain X server with no window manager. The bar is in the video |
-| Hyprland, KDE Plasma | Expected to work, not tested. The bar is in the video |
-| GNOME | Expected to work through X11, not tested. The bar is in the video |
+| Sway | Tested. This desktop cannot keep the bar out of a video, so the bar goes away while you record. Move the mouse to its place to use it |
+| X11 | XX |
+| Hyprland, KDE Plasma | Expected to work like Sway, not tested |
+| GNOME | GNOME does not let an app place its windows, so Send runs through X11 there. Expected to work, not tested |
 | macOS | Not ready yet |
 
 It uses the graphics card to make the video when it can, and the processor when it cannot.

@@ -109,6 +109,8 @@ pub struct App {
     windows: Vec<Device>,
     window: Option<Device>, // the window to record, when there is one
     camera_on: Arc<AtomicBool>,
+    /// A picture came since the camera was opened.
+    camera_seen: Arc<AtomicBool>,
     seen: bool, // there is a picture of the camera
     armed: bool,
     counted: bool,
@@ -149,7 +151,43 @@ fn peg(app: &App, cx: &mut Cx<App>) -> El {
     el().w_full().h_full()
 }
 
+fn listen(listener: UnixListener, peg: OverlayHandle<App>) {
+    for line in listener.incoming().flatten() {
+        let mut words = String::new();
+        let _ = line.set_read_timeout(Some(Duration::from_secs(1)));
+        if BufReader::new(&line).read_line(&mut words).is_ok() {
+            let words: Vec<String> = words.trim_end().split('\x1f').map(Into::into).collect();
+            peg.update_urgent(move |app, tx| {
+                app.call(&words, line);
+                app.settle(tx);
+            });
+        }
+    }
+}
+
+/// When no window comes, say why, and do not let a command wait for ever.
+fn watch(listener: UnixListener, ready: Arc<OnceLock<()>>) {
+    thread::spawn(move || {
+        thread::sleep(Duration::from_secs(12));
+        if ready.get().is_some() {
+            return;
+        }
+        let why = "Send could not open its window. It needs a Vulkan driver for your graphics card. Run install.sh again to add it.";
+        let _ = std::process::Command::new("notify-send").args(["Send", why]).status();
+        let _ = std::fs::remove_file(crate::line::socket());
+        let _ = listener.set_nonblocking(true);
+        for line in listener.incoming().map_while(Result::ok) {
+            answer(line, false, why);
+        }
+        std::process::exit(1);
+    });
+}
+
 pub fn run(listener: UnixListener, words: Vec<String>) {
+    let ready: Arc<OnceLock<()>> = Arc::default();
+    if let Ok(copy) = listener.try_clone() {
+        watch(copy, ready.clone());
+    }
     let mut settings = Settings::load();
     settings.muted = false; // never start with a silent microphone because of the last time
     let mut rune = Rune::new(AppSpec::new("Send", (10.0, 10.0), || Idle, |_: &Idle, _: &mut Cx<Idle>| el())).windowless();
@@ -178,7 +216,7 @@ pub fn run(listener: UnixListener, words: Vec<String>) {
         notes: Panel::new("send-words", bar::notes_view, true), hands: Panel::new("send-hands", bar::hands_view, false),
         stage, frames, card: None, writing: None, area: None, open: false, inside: false, rested: false, tip_for: 0, page: Page::Main,
         words: "0:00".into(), waited: 0.0, at: (0.0, 0.0), held: None, dropped: None, glide: None, studio: None, cameras: Vec::new(),
-        microphones: Vec::new(), windows: Vec::new(), window: None, camera_on: Arc::default(), seen: false, armed: false,
+        microphones: Vec::new(), windows: Vec::new(), window: None, camera_on: Arc::default(), camera_seen: Arc::default(), seen: false, armed: false,
         counted: false, left: (0, 1.0), keys: Vec::new(), private: false, warm: false, waiting: Vec::new(),
     };
     let mut spec = overlay("send-private", Some((-1.0, 0.0, 1.0, 1.0)), KeyPolicy::None, OverlayInput::None, DisplayTarget::Primary, peg);
@@ -209,17 +247,9 @@ pub fn run(listener: UnixListener, words: Vec<String>) {
             app.record();
         }
         app.settle(tx);
-    });
-    thread::spawn(move || for line in listener.incoming().flatten() {
-        let mut words = String::new();
-        let _ = line.set_read_timeout(Some(Duration::from_secs(1)));
-        if BufReader::new(&line).read_line(&mut words).is_ok() {
-            let words: Vec<String> = words.trim_end().split('\x1f').map(Into::into).collect();
-            peg.update_urgent(move |app, tx| {
-                app.call(&words, line);
-                app.settle(tx);
-            });
-        }
+        let _ = ready.set(());
+        // Not sooner: without the peg no window can open.
+        thread::spawn(move || listen(listener, again));
     });
     rune.run();
 }
@@ -506,7 +536,10 @@ impl App {
                             app.open_page(Page::Main);
                         }
                         Ok(None) => {}
-                        Err(why) => app.tell(&format!("The folder window did not open. {why}")),
+                        Err(why) => {
+                            eprintln!("The folder window did not open. {why}");
+                            app.tell("The folder window did not open. Install the package xdg-desktop-portal-gtk, then try again.");
+                        }
                     }
                     app.settle(tx);
                 });
@@ -584,6 +617,7 @@ impl App {
         let bar = self.bar_now();
         let place = self.bar_place();
         self.bar.open(&mut self.shelf, place, move || bar);
+        self.open = self.bar.is_open(); // else the next command tries again
         if !self.shelf.layers {
             self.later(Due::After, 0.0);
         }
@@ -605,9 +639,8 @@ impl App {
         self.look_for_devices();
         if first {
             let (settings, post) = (self.settings.clone(), self.post.clone());
-            thread::spawn(move || if let Some(path) = send_engine::recover(&settings).first() {
-                let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-                post(Box::new(move |app, _| app.tell(&format!("The last recording did not end properly. It was saved as {name}"))));
+            thread::spawn(move || if !send_engine::recover(&settings).is_empty() {
+                post(Box::new(|app, _| app.tell("Send stopped during your last recording. The video is saved in your folder.")));
             });
         }
     }
@@ -640,8 +673,9 @@ impl App {
         self.notes.close(&mut self.shelf);
         self.hands.close(&mut self.shelf);
         self.bar.close(&mut self.shelf);
-        (self.inside, self.held, self.glide, self.seen) = (false, None, None, false);
+        (self.inside, self.held, self.glide) = (false, None, None);
         self.camera_on.store(false, Ordering::Relaxed);
+        self.camera_gone();
         self.stage.hide();
         if let Some(studio) = &self.studio {
             studio.camera(None);
@@ -666,12 +700,11 @@ impl App {
     fn studio(&mut self) -> &Studio {
         if self.studio.is_none() {
             let (post, frames, on) = (self.post.clone(), self.frames.clone(), self.camera_on.clone());
+            let shown = self.camera_seen.clone();
             let number = std::sync::atomic::AtomicU64::new(0);
-            let shown = AtomicBool::new(false);
             self.studio = Some(Studio::new(move |event| match event {
                 Event::Camera(frame) => {
                     if !on.load(Ordering::Relaxed) {
-                        shown.store(false, Ordering::Relaxed);
                         return;
                     }
                     let frame = Arc::try_unwrap(frame).unwrap_or_else(|f| (*f).clone());
@@ -689,6 +722,12 @@ impl App {
         self.studio.as_ref().expect("the studio")
     }
 
+    /// The next picture of the camera shows the face again.
+    fn camera_gone(&mut self) {
+        self.seen = false;
+        self.camera_seen.store(false, Ordering::Relaxed);
+    }
+
     fn open_devices(&mut self) {
         let wanted = |id: &str| (id != "none").then(|| id.to_owned());
         let s = &self.settings;
@@ -696,7 +735,7 @@ impl App {
         let (microphone, system, muted) = (wanted(&s.microphone), s.system_sound, s.muted);
         self.camera_on.store(camera.is_some(), Ordering::Relaxed);
         if camera.is_none() && self.seen {
-            self.seen = false;
+            self.camera_gone();
             self.follow();
         }
         let studio = self.studio();
@@ -795,8 +834,9 @@ impl App {
         let planned = self.settings.planned_seconds();
         let left = planned - self.studio.as_ref().map_or(0.0, Studio::seconds);
         let quiet = self.state == State::Recording && self.rested && !self.inside && !self.side.is_open();
-        // Right before the first picture, a bar that would be in the video goes away.
-        let away = self.exposed() && self.state == State::Starting && self.counted;
+        // Right before the first picture, a bar that would be in the video goes away. Not sooner: a screen where
+        // nothing moves sends no picture on some desktops, and the bar is what moves.
+        let away = self.exposed() && self.state == State::Starting && self.counted && self.armed;
         Bar {
             state: self.state, has_take: self.armed, rewind: self.settings.rewind_seconds as u32, time: self.words.clone(), breath: 0.7 + 0.3 * (self.waited * 5.0).cos(),
             near: planned > 0.0 && left > 0.0 && left <= 30.0, over: planned > 0.0 && left <= 0.0,
@@ -1254,7 +1294,7 @@ impl App {
                 self.tell(&words);
             }
             Event::CameraLost(words) => {
-                self.seen = false;
+                self.camera_gone();
                 self.follow();
                 self.tell(&words);
             }
