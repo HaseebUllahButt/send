@@ -3,7 +3,7 @@
 from . import screen
 from .bar import Level, button
 from .camera import cameras, microphones
-from .stage import CORNERS, draw_face, rect, rounded
+from .stage import LARGEST, SMALLEST, draw_face, rect, rounded
 from .toolkit import Adw, Gio, GLib, Gtk, Pango, monitor_named, monitors
 
 
@@ -118,6 +118,48 @@ def row(words, *widgets):
     return made
 
 
+def face_controls(face):
+    """Shape, size, mirror and show, in one row."""
+    line = Gtk.Box(spacing=6, css_classes=["shapes"])
+    toggles, first = [], None
+
+    def follow():
+        for toggle, wanted in toggles:
+            if toggle.get_active() != wanted():
+                toggle.set_active(wanted())
+        if abs(size.get_value() - face.size) >= 1:
+            size.set_value(face.size)
+
+    for shape, words in (("circle", "Circle"), ("rounded", "Rounded"), ("square", "Square")):
+        toggle = Gtk.ToggleButton(tooltip_text=words, css_classes=["flat"])
+        toggle.set_child(Gtk.Box(css_classes=["shape", shape], halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER))
+        if first:
+            toggle.set_group(first)
+        first = first or toggle
+        toggle.connect("toggled", lambda t, s=shape: face.set(shape=s)
+                       if t.get_active() and face.shape != s else None)
+        toggles.append((toggle, lambda s=shape: face.shape == s))
+        line.append(toggle)
+    size = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, SMALLEST, LARGEST, 10)
+    size.set_hexpand(True)
+    size.set_size_request(110, -1)
+    size.set_tooltip_text("Size")
+    size.connect("value-changed", lambda s: face.resize(s.get_value())
+                 if abs(s.get_value() - face.size) >= 1 else None)
+    line.append(size)
+    for icon, words, key in (("object-flip-horizontal-symbolic", "Mirror", "mirror"),
+                             ("view-reveal-symbolic", "Show my face", "visible")):
+        toggle = Gtk.ToggleButton(icon_name=icon, tooltip_text=words, css_classes=["flat"])
+        toggle.connect("toggled", lambda t, k=key: face.set(**{k: t.get_active()})
+                       if face.data[k] != t.get_active() else None)
+        toggles.append((toggle, lambda k=key: face.data[k]))
+        line.append(toggle)
+    follow()
+    line.connect("realize", lambda *_: (face.watchers.append(follow), follow()))
+    line.connect("unrealize", lambda *_: face.watchers.remove(follow))
+    return line
+
+
 class Panel(Adw.ApplicationWindow):
     def __init__(self, app):
         super().__init__(application=app, title="Demo Recorder", resizable=False, default_width=400)
@@ -129,7 +171,7 @@ class Panel(Adw.ApplicationWindow):
         body.append(self.notice)
         self.mini = MiniScreen(self.face, self.config)
         body.append(self.mini)
-        body.append(self._face_row())
+        body.append(face_controls(self.face))
         self.rows = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         body.append(self.rows)
         start = Gtk.Button(label="Start recording", css_classes=["record", "big"])
@@ -145,36 +187,6 @@ class Panel(Adw.ApplicationWindow):
         self.fill()
         self.set_default_widget(start)
         start.grab_focus()
-
-    def _face_row(self):
-        line = Gtk.Box(spacing=6, css_classes=["shapes"])
-        first = None
-        for shape, words in (("circle", "Circle"), ("rounded", "Rounded"), ("square", "Square")):
-            toggle = Gtk.ToggleButton(tooltip_text=words, css_classes=["flat"])
-            toggle.set_child(Gtk.Box(css_classes=["shape", shape], halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER))
-            if first:
-                toggle.set_group(first)
-            first = first or toggle
-            toggle.set_active(self.face.shape == shape)
-            toggle.connect("toggled", lambda t, s=shape: self.face.set(shape=s) if t.get_active() else None)
-            line.append(toggle)
-        size = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 100, 560, 10)
-        size.set_hexpand(True)
-        size.set_value(self.face.size)
-        size.set_tooltip_text("Size")
-        size.connect("value-changed", lambda s: self.face.resize(s.get_value())
-                     if abs(s.get_value() - self.face.size) >= 1 else None)
-        self.face.watchers.append(lambda: size.set_value(self.face.size)
-                                  if abs(size.get_value() - self.face.size) >= 1 else None)
-        line.append(size)
-        for icon, words, key in (("object-flip-horizontal-symbolic", "Mirror", "mirror"),
-                                 ("view-reveal-symbolic", "Show my face", "visible")):
-            toggle = Gtk.ToggleButton(icon_name=icon, tooltip_text=words, active=self.face.data[key],
-                                      css_classes=["flat"])
-            toggle.connect("toggled", lambda t, k=key: self.face.set(**{k: t.get_active()}))
-            self.face.watchers.append(lambda t=toggle, k=key: t.set_active(self.face.data[k]))
-            line.append(toggle)
-        return line
 
     def fill(self):
         """Build the choices again, for example after a camera is plugged in."""

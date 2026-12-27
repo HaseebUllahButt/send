@@ -21,14 +21,19 @@ HELP = """Demo Recorder: records your screen, your face and your voice.
   demo-recorder pause       pause
   demo-recorder resume      continue
   demo-recorder toggle      pause or continue (good for one shortcut key)
-  demo-recorder restart     start again
-  demo-recorder discard     stop and delete this recording
+  demo-recorder rewind 10   go back 10 seconds and record again from there
+  demo-recorder rewind mark go back to the last mark
+  demo-recorder rewind      choose the point on a timeline
+  demo-recorder undo        undo the last rewind
+  demo-recorder mark        mark a good point
+  demo-recorder restart     start again (the old take is kept)
+  demo-recorder discard     stop and delete this take
   demo-recorder mute        mute or unmute the microphone
   demo-recorder face WHAT   top-left, top-right, bottom-left, bottom-right, circle, rounded,
                             square, bigger, smaller, show, hide, toggle, mirror
   demo-recorder status      what it is doing now
 """
-COMMANDS = ("start", "stop", "pause", "resume", "toggle", "restart", "discard", "mute", "face", "status")
+COMMANDS = ("start", "stop", "pause", "resume", "toggle", "restart", "rewind", "undo", "mark", "discard", "mute", "face", "status")
 
 
 def running(bus):

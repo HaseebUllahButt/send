@@ -5,6 +5,17 @@
 # The portal comes from the xdg-desktop-portal-wlr package, or from the folder in XDPW.
 set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
+XDPW=${XDPW:-}
+missing=""
+for tool in sway pipewire wireplumber dbus-run-session wayland-scanner cc ffmpeg; do
+  command -v "$tool" >/dev/null || missing="$missing $tool"
+done
+[ -x "$XDPW/usr/lib/xdg-desktop-portal-wlr" ] || missing="$missing xdg-desktop-portal-wlr"
+if [ -n "$missing" ]; then
+  echo "Skipped: the desktop test needs these packages:$missing"
+  echo "You can also unpack xdg-desktop-portal-wlr into a folder and set XDPW to that folder."
+  exit 0
+fi
 work=$(mktemp -d /tmp/dr.XXXXXX)
 mkdir -m 700 "$work/run"; mkdir -p "$work/config/xdg-desktop-portal-wlr" "$work/config/wireplumber/wireplumber.conf.d" "$work/config/xdg-desktop-portal" "$work/portals"
 cat > "$work/sway" <<S
@@ -21,7 +32,6 @@ printf '[preferred]\ndefault=wlr\n' > "$work/config/xdg-desktop-portal/portals.c
 cat > "$work/config/wireplumber/wireplumber.conf.d/none.conf" <<S
 wireplumber.profiles = { main = { monitor.alsa = disabled, monitor.alsa-midi = disabled, monitor.v4l2 = disabled, monitor.libcamera = disabled, monitor.bluez = disabled, monitor.bluez-midi = disabled } }
 S
-XDPW=${XDPW:-}
 cp "$XDPW/usr/share/xdg-desktop-portal/portals/wlr.portal" "$work/portals/"
 "$here/tests/build_pointer.sh" "$work"
 export WORK=$work HERE=$here XDPW

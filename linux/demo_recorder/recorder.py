@@ -1,4 +1,4 @@
-"""One recording, from start to a finished MP4.
+"""One piece of a recording, from start to a file that plays.
 
 The recorder keeps its own timeline. The screen, the microphone and the face each
 arrive when they arrive. The recorder takes the newest picture at each tick and puts
@@ -6,7 +6,6 @@ each piece of sound where it belongs. A pause is simply time that is not on the
 timeline, so it leaves no gap and cannot push sound and picture apart.
 """
 
-import os
 import threading
 import time
 from pathlib import Path
@@ -41,14 +40,15 @@ class Timeline:
 
 class Recorder:
     def __init__(self, path, screen, size, fps, quality="good", limit_mb=0, planned=0, voice_delay=0.0,
-                 hardware=True, face=None, on_error=None, on_full=None):
-        """screen is a started ScreenCapture. face() gives (pixels, width, height, x, y) or None."""
+                 before=(0.0, 0), hardware=True, face=None, on_error=None, on_full=None):
+        """before is (seconds, bytes) that earlier pieces of this take already hold.
+        screen is a started ScreenCapture. face() gives (pixels, width, height, x, y) or None."""
         self.path = Path(path)
-        self.part = self.path.with_name(self.path.stem + ".recording.mp4")
         self.screen, self.fps = screen, fps
         self.delay = voice_delay
         self.limit = limit_mb * 1000 * 1000
         self.planned = planned or 300
+        self.before_seconds, self.before_bytes = before
         self.face = face
         self.on_error, self.on_full = on_error, on_full
         self.timeline = Timeline()
@@ -62,7 +62,7 @@ class Recorder:
         self.failed = None
         width, height = size
         self.top_kbps = self.kbps = encoder.quality_kbps(quality, width, height, fps)
-        self.kbps = encoder.budget_kbps(self.top_kbps, self.limit, 0, 0, self.planned)
+        self.kbps = encoder.budget_kbps(self.top_kbps, self.limit, self.before_bytes, self.before_seconds, self.planned)
         self.encoder = encoder.choose(hardware)
         picture = f"video/x-raw,format=NV12,width={width},height={height},framerate={fps}/1,pixel-aspect-ratio=1/1,colorimetry=bt709,interlace-mode=progressive"
         mix = ("compositor name=face background=black ! " + picture + " ! ") if face else ""
@@ -76,7 +76,7 @@ class Recorder:
             f"filesink name=file async=false"
             + (" appsrc name=bubble format=time is-live=false ! face." if face else ""),
             on_error=self._on_pipeline_error, on_eos=self.finished.set)
-        self.pipeline["file"].set_property("location", str(self.part))
+        self.pipeline["file"].set_property("location", str(self.path))
         self.video, self.audio = self.pipeline["video"], self.pipeline["audio"]
         for source in (self.video, self.audio):
             source.set_property("max-bytes", 0)
@@ -87,6 +87,7 @@ class Recorder:
 
     def start(self):
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.sound_file = open(self.path.with_suffix(".pcm"), "wb", buffering=0)
         self.pipeline.play()
         self.timeline.begin(now())
         self.thread = threading.Thread(target=self._tick, name="recorder", daemon=True)
@@ -113,7 +114,7 @@ class Recorder:
     @property
     def written(self):
         try:
-            return self.part.stat().st_size
+            return self.path.stat().st_size
         except OSError:
             return 0
 
@@ -136,13 +137,6 @@ class Recorder:
                 self.failed = self.failed or "The file did not close in time."
         self.pipeline.stop()
         return self._tidy()
-
-    def discard(self):
-        self.closing = True
-        self.pause()
-        self.thread.join(5)
-        self.pipeline.stop()
-        self.part.unlink(missing_ok=True)
 
     # Picture --------------------------------------------------------------
 
@@ -195,13 +189,13 @@ class Recorder:
         self.bubble.emit("push-buffer", buffer)
 
     def _spend(self, length):
-        written = self.written
+        written = self.written + self.before_bytes
         if written > self.limit * 0.985:
             self.pause()
             if self.on_full:
                 self.on_full()
             return
-        kbps = encoder.budget_kbps(self.top_kbps, self.limit, written, length, self.planned)
+        kbps = encoder.budget_kbps(self.top_kbps, self.limit, written, length + self.before_seconds, self.planned)
         if abs(kbps - self.kbps) > self.kbps * 0.12:
             self.kbps = kbps
             encoder.set_bitrate(self.encoder, self.pipeline["enc"], kbps)
@@ -243,6 +237,7 @@ class Recorder:
         buffer.pts = buffer.dts = self.samples * Gst.SECOND // RATE
         buffer.duration = count * Gst.SECOND // RATE
         self.samples += count
+        self.sound_file.write(data)
         self.audio.emit("push-buffer", buffer)
 
     # The end --------------------------------------------------------------
@@ -254,53 +249,7 @@ class Recorder:
             self.on_error(text)
 
     def _tidy(self):
-        if not self.part.exists() or self.part.stat().st_size < 1000:
-            self.part.unlink(missing_ok=True)
-            raise RuntimeError(self.failed or "Nothing was recorded.")
-        finish_file(self.part, self.path)
+        self.sound_file.close()
+        if self.failed and self.written < 1000:
+            raise RuntimeError(self.failed)
         return self.path
-
-
-def finish_file(part, path):
-    """Rewrite the file so it plays before it is fully loaded. Keeps the original if that fails."""
-    ready = path.with_name("." + path.stem + ".tmp.mp4")
-    done = threading.Event()
-    job = None
-    try:
-        job = Pipeline("filesrc name=in ! qtdemux name=d mp4mux name=m faststart=true ! filesink name=out "
-                       "d.video_0 ! queue max-size-time=0 max-size-bytes=0 max-size-buffers=0 ! h264parse ! m. "
-                       "d.audio_0 ! queue max-size-time=0 max-size-bytes=0 max-size-buffers=0 ! aacparse ! m.",
-                       on_eos=done.set)
-        job["in"].set_property("location", str(part))
-        job["out"].set_property("location", str(ready))
-        job.play()
-        waited = 0
-        while not done.wait(0.1) and not job.error and waited < 120:
-            waited += 0.1
-        good = done.is_set() and not job.error
-    except Exception:
-        good = False
-    finally:
-        if job:
-            job.stop()
-    if good and ready.exists() and ready.stat().st_size > 1000:
-        os.replace(ready, path)
-        part.unlink(missing_ok=True)
-    else:
-        ready.unlink(missing_ok=True)
-        os.replace(part, path)
-
-
-def recover(folder):
-    """Finish recordings that a crash left behind. Returns their paths."""
-    saved = []
-    for part in Path(folder).glob("*.recording.mp4"):
-        if time.time() - part.stat().st_mtime < 5:
-            continue  # another recorder may still be writing it
-        if part.stat().st_size < 1000:
-            part.unlink()
-            continue
-        path = part.with_name(part.name.replace(".recording.mp4", " (recovered).mp4"))
-        finish_file(part, path)
-        saved.append(path)
-    return saved

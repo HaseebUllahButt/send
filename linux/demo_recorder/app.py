@@ -12,15 +12,16 @@ from .camera import Camera, cameras
 from .config import Config
 from .done import Done
 from .panel import Panel
-from .recorder import Recorder, recover
+from .recorder import Recorder
 from .stage import CORNERS, Face, StageWindow, texture_from
+from .takes import Take, recover
 
 INTERFACE = """
 <node><interface name="io.github.haseebullahbutt.DemoRecorder">
   <method name="Run"><arg type="as" direction="in"/><arg type="b" direction="out"/><arg type="s" direction="out"/></method>
 </interface></node>"""
 
-IDLE, STARTING, RECORDING, PAUSED, SAVING = "ready", "starting", "recording", "paused", "saving"
+IDLE, STARTING, RECORDING, PAUSED, WORKING = "ready", "starting", "recording", "paused", "working"
 
 
 class App(Adw.Application):
@@ -30,7 +31,8 @@ class App(Adw.Application):
         self.face = Face(self.config)
         self.state = IDLE
         self.panel = self.bar = self.stage = self.done = None
-        self.camera = self.sound = self.recorder = self.capture = None
+        self.camera = self.sound = self.recorder = self.capture = self.take = None
+        self.counting = 0
         self.muted = False
         self.waiting = []  # commands that want an answer when the file is saved
         self.trouble = None
@@ -55,7 +57,7 @@ class App(Adw.Application):
         threading.Thread(target=self._recover, daemon=True).start()
 
     def _recover(self):
-        saved = recover(self.config.folder) if self.config.folder.exists() else []
+        saved = recover(self.root, self.config.folder) if self.root.exists() else []
         if saved:
             GLib.idle_add(self.tell, f"The last recording did not end properly. It was saved as {saved[0].name}")
 
@@ -123,9 +125,11 @@ class App(Adw.Application):
             self.panel.notice.show_text(text)
         elif self.bar and self.state in (RECORDING, PAUSED):
             self.bar.notice.show_text(text)
+        elif self.done and self.done.get_visible():
+            self.done.notice.show_text(text)
         else:
             self.trouble = text
-            if self.state == IDLE and not (self.done and self.done.get_visible()):
+            if self.state == IDLE:
                 self.show_panel()
         return GLib.SOURCE_REMOVE
 
@@ -201,9 +205,9 @@ class App(Adw.Application):
         level = self.sound.level if self.sound else 0
         if self.panel and self.panel.get_visible():
             self.panel.level.set(level)
-        if self.bar and self.recorder and self.bar.get_visible():
-            self.bar.update(self.recorder.elapsed, self.config["planned_minutes"] * 60, level,
-                            self.state == PAUSED, self.muted)
+        if self.bar and self.take and self.bar.get_visible():
+            self.bar.update(self.elapsed, self.config["planned_minutes"] * 60, level,
+                            self.state == PAUSED, self.muted, self.take.can_undo)
         if not self.sound and self.state == IDLE:
             self.clock = 0
             return GLib.SOURCE_REMOVE
@@ -220,6 +224,10 @@ class App(Adw.Application):
         share = min(1, tallest / min(width, height))
         return int(width * share) // 2 * 2, int(height * share) // 2 * 2
 
+    @property
+    def root(self):
+        return self.config.folder / ".takes"
+
     def start_recording(self):
         if self.state != IDLE:
             return
@@ -234,6 +242,9 @@ class App(Adw.Application):
             self.open_sound()
         if not self.stage:
             self.show_stage()
+        if self.capture:  # starting again, so the screen is already open
+            self._count(self._first_piece)
+            return
         target = {"type": self.config["record"], "monitor": self.monitor().get_connector()}
         size = self.output_size(target)
 
@@ -263,43 +274,69 @@ class App(Adw.Application):
         if capture.restore:
             self.config["restore"][self.config["record"]] = capture.restore
             self.config.save_soon()
-        self._countdown(int(self.config["countdown"]), self._begin)
+        if self.state != STARTING:  # cancelled while the desktop was asking
+            self._drop_capture()
+            return
+        self._count(self._first_piece)
 
-    def _countdown(self, left, then):
-        if self.state != STARTING:
-            return GLib.SOURCE_REMOVE
-        self.stage.count(left)
-        if left:
-            GLib.timeout_add(1000, self._countdown, left - 1, then)
-        else:
-            GLib.timeout_add(200, then)  # let the number leave the screen first
-        return GLib.SOURCE_REMOVE
+    def _count(self, then):
+        """Count down on the screen, then call then()."""
+        self.counting += 1
+        mine = self.counting
 
-    def _begin(self):
-        if self.state != STARTING:
+        def step(left):
+            if self.state != STARTING or mine != self.counting:
+                return GLib.SOURCE_REMOVE
+            self.stage.count(left)
+            if left:
+                GLib.timeout_add(1000, step, left - 1)
+            else:
+                GLib.timeout_add(200, lambda: then() if self.state == STARTING and mine == self.counting else None)
             return GLib.SOURCE_REMOVE
-        folder = self.config.folder
-        name = time.strftime("Demo %Y-%m-%d %H.%M.%S")
+
+        step(int(self.config["countdown"]))
+
+    def _first_piece(self):
         config = self.config
         try:
-            folder.mkdir(parents=True, exist_ok=True)
+            self.take = Take.new(self.root, self.size, config["fps"], config["quality"], config["limit_mb"],
+                                 config["planned_minutes"] * 60)
+        except OSError as error:
+            self._not_started(f"The save folder cannot be used. {error.strerror}: {self.root.parent}")
+            return
+        if not self.bar:
+            self.bar = Bar(self, self.monitor())
+        self._new_piece()
+
+    def _new_piece(self):
+        """Record the next piece of the take."""
+        config, take = self.config, self.take
+        try:
+            before = (take.seconds, take.bytes)
             self.recorder = Recorder(
-                folder / f"{name}.mp4", self.capture, self.size, config["fps"], config["quality"],
+                take.next_piece(), self.capture, self.size, config["fps"], config["quality"],
                 config["limit_mb"], config["planned_minutes"] * 60, config["voice_delay_ms"] / 1000,
-                config["hardware"], on_error=lambda text: GLib.idle_add(self._on_write_error, text),
+                before, config["hardware"], on_error=lambda text: GLib.idle_add(self._on_write_error, text),
                 on_full=lambda: GLib.idle_add(self._on_full))
             self.recorder.start()
         except Exception as error:
             self.recorder = None
-            self._not_started(f"Recording could not start. {error}")
-            return GLib.SOURCE_REMOVE
+            take.end_piece(0)
+            if take.frames:
+                self.state = PAUSED
+                self.bar.reveal(True)
+            else:
+                take.delete()
+                self._end_bar()
+                self._not_started(f"Recording could not start. {error}")
+            return
         self.state = RECORDING
-        self.bar = Bar(self, {"pause": self.pause_or_continue, "mute": self.mute, "stop": self.stop,
-                              "restart": self.restart, "discard": self.discard}, self.monitor())
-        if self.controls_stay_out():
-            self.bar.reveal(True)
+        self.bar.reveal(self.controls_stay_out())
         self._answer(True, "Recording.")
-        return GLib.SOURCE_REMOVE
+
+    @property
+    def elapsed(self):
+        return (self.take.seconds if self.take else 0) + (self.recorder.elapsed if self.recorder else 0)
 
     def pause(self):
         if self.state == RECORDING:
@@ -311,20 +348,111 @@ class App(Adw.Application):
         if self.state == RECORDING:
             self.pause()
         elif self.state == PAUSED:
-            self.state = RECORDING
+            self.bar.hide_rewind()
+            self.state = RECORDING if self.recorder else STARTING
             if not self.controls_stay_out():
                 self.bar.reveal(False)
+            # Give the controls time to leave the screen before the picture counts.
             GLib.timeout_add(180, self._continue)
 
     def _continue(self):
         if self.state == RECORDING and self.recorder:
             self.recorder.resume()
+        elif self.state == STARTING:
+            self._new_piece()
         return GLib.SOURCE_REMOVE
 
-    def mute(self):
-        self.muted = not self.muted
-        if self.sound:
-            self.sound.mute(self.muted)
+    def _close_piece(self, then):
+        """Finish the piece in the background, then call then(). The state is WORKING meanwhile."""
+        recorder, self.recorder = self.recorder, None
+        self.state = WORKING
+        if not recorder:
+            then(None)
+            return
+        recorder.pause()
+
+        def work():
+            trouble = None
+            try:
+                recorder.stop()
+                trouble = recorder.failed
+            except Exception as error:
+                trouble = str(error)
+            GLib.idle_add(closed, trouble)
+
+        def closed(trouble):
+            self.take.end_piece(recorder.frames)
+            then(trouble)
+            return GLib.SOURCE_REMOVE
+
+        threading.Thread(target=work, daemon=False).start()
+
+    # Rewind and restart ---------------------------------------------------
+
+    def rewind(self, back=None):
+        """Go back. With no number it shows the timeline, else it goes straight there."""
+        if self.state not in (RECORDING, PAUSED):
+            return
+
+        def closed(_trouble):
+            self.state = PAUSED
+            if back is None:
+                self.bar.reveal(True)
+                self.bar.show_rewind(self.take, self._rewind_to, self.bar.hide_rewind)
+            elif back == "mark":
+                if self.take["markers"]:
+                    self._rewind_to(self.take["markers"][-1])
+                else:
+                    self.bar.reveal(True)
+                    self.tell("There is no mark to go back to.")
+            else:
+                self._rewind_to(self.take.seconds - back)
+
+        self._close_piece(closed)
+
+    def _rewind_to(self, seconds):
+        self.take.rewind(max(0, seconds))
+        self.bar.hide_rewind()
+        if not self.controls_stay_out():
+            self.bar.reveal(False)
+        self.state = STARTING
+        self._count(self._new_piece)
+
+    def undo(self):
+        """Bring back what the last rewind took away."""
+        if self.state not in (RECORDING, PAUSED) or not self.take.can_undo:
+            return
+
+        def closed(_trouble):
+            self.take.undo()
+            self.state = PAUSED
+            self.bar.reveal(True)
+
+        self._close_piece(closed)
+
+    def mark(self):
+        if self.state in (RECORDING, PAUSED):
+            self.take.mark(self.elapsed)
+
+    def restart(self):
+        """Start the whole take again. The old one is kept in the list of takes."""
+        if self.state not in (RECORDING, PAUSED):
+            return
+        self.bar.hide_rewind()
+        self.bar.reveal(False)
+
+        def closed(_trouble):
+            if self.take.frames:
+                self.take.set(state="parked")
+            else:
+                self.take.delete()
+            self.take = None
+            self.state = IDLE
+            self.start_recording()
+
+        self._close_piece(closed)
+
+    # Finish ---------------------------------------------------------------
 
     def _drop_capture(self):
         if self.capture:
@@ -339,68 +467,104 @@ class App(Adw.Application):
 
     def stop(self, message=None):
         if self.state == STARTING:
-            self.state = IDLE
             self.stage.count(0)
-            self._drop_capture()
-            self.show_panel()
-            self._answer(True, "Cancelled.")
-            return
+            if self.take and self.take.frames:  # stopped in the countdown after a rewind
+                self.state = PAUSED
+            else:
+                self.state = IDLE
+                self._drop_capture()
+                self._end_bar()
+                self.show_panel()
+                self._answer(True, "Cancelled.")
+                return
         if self.state not in (RECORDING, PAUSED):
             return
-        self.state = SAVING
-        recorder = self.recorder
-        recorder.pause()
+        self._close_piece(lambda trouble: self._finish(message or trouble))
         self._end_bar()
+
+    def _finish(self, message):
+        take, self.take = self.take, None
+        self._drop_capture()
+        self.muted = False
+        self.close_devices()
+        if not take.frames:
+            take.delete()
+            self.state = IDLE
+            self._answer(False, message or "Nothing was recorded.")
+            self.show_panel()
+            self.tell(message or "Nothing was recorded.")
+            return
+        self.save_take(take, message)
+
+    def save_take(self, take, message=None):
+        """Turn a take into the finished file and show it."""
+        self.state = WORKING
+        path = self.config.folder / f"Demo {take.folder.name}.mp4"
 
         def work():
             try:
-                path = recorder.stop()
-                GLib.idle_add(self._saved, path, recorder.elapsed, message or recorder.failed)
+                take.render(path, hardware=self.config["hardware"])
+                GLib.idle_add(saved, None)
             except Exception as error:
-                GLib.idle_add(self._saved, None, 0, f"The recording could not be saved. {error}")
+                GLib.idle_add(saved, error)
+
+        def saved(error):
+            self.state = IDLE
+            if error:
+                take.set(state="parked")
+                text = f"The file could not be made, but the take is kept. {error}"
+                self._answer(False, text)
+                self.show_panel()
+                self.tell(text)
+                return GLib.SOURCE_REMOVE
+            take.set(state="saved", saved=str(path))
+            seconds = take.seconds
+            self._answer(True, f"Saved: {path}\nLength: {int(seconds) // 60}:{int(seconds) % 60:02d}"
+                               f"   Size: {path.stat().st_size / 1e6:.1f} MB")
+            self.show_done(path, take, message)
+            return GLib.SOURCE_REMOVE
 
         threading.Thread(target=work, daemon=False).start()
 
-    def _saved(self, path, seconds, message):
-        self.recorder = None
-        self._drop_capture()
-        self.state = IDLE
-        if path:
-            self.last = path
-            self.muted = False
-            self.close_devices()
-            self.done = Done(self, path, seconds, message)
-            self.done.connect("close-request", self._close_done)
-            self.done.present()
-            self._answer(True, f"Saved: {path}\nLength: {int(seconds) // 60}:{int(seconds) % 60:02d}"
-                               f"   Size: {path.stat().st_size / 1e6:.1f} MB")
-        else:
-            self._answer(False, message)
-            self.show_panel()
-            self.tell(message)
-        return GLib.SOURCE_REMOVE
+    def show_done(self, path, take, message=None, part=None):
+        old, self.done = self.done, None
+        self.done = Done(self, path, take, message, part)
+        self.done.connect("close-request", self._close_done)
+        self.done.present()
+        if old:
+            old.player.close()
+            old.destroy()
+            if old.take.folder != take.folder:
+                self._release(old.take)
+
+    def _release(self, take):
+        """The finished file is all that is needed now, so clear the pieces it came from."""
+        if take["state"] == "saved" and Path(take["saved"]).exists():
+            take.delete()
 
     def _close_done(self, window):
-        self.done = None
+        if self.done is window:
+            self.done = None
+        self._release(window.take)
         GLib.idle_add(self._rest)
         return False
 
-    def _throw_away(self):
-        recorder, self.recorder = self.recorder, None
-        self._end_bar()
-        recorder.discard()
-        self._drop_capture()
-        self.state = IDLE
+    def other_takes(self):
+        return [take for take in Take.every(self.root) if take["state"] == "parked"]
 
     def discard(self):
-        if self.state in (RECORDING, PAUSED):
-            self._throw_away()
+        if self.state not in (RECORDING, PAUSED):
+            return
+        self._end_bar()
+
+        def closed(_trouble):
+            self.take.delete()
+            self.take = None
+            self._drop_capture()
+            self.state = IDLE
             self.show_panel()
 
-    def restart(self):
-        if self.state in (RECORDING, PAUSED):
-            self._throw_away()
-            self.start_recording()
+        self._close_piece(closed)
 
     # Trouble --------------------------------------------------------------
 
@@ -442,8 +606,8 @@ class App(Adw.Application):
             return True, ""
         if name == "status":
             text = self.state
-            if self.recorder:
-                text += f" {self.recorder.elapsed:.1f} s, {self.recorder.written / 1e6:.1f} MB"
+            if self.take:
+                text += f" {self.elapsed:.1f} s"
             return True, text
         if name == "face" and rest:
             what = rest[0]
@@ -462,7 +626,7 @@ class App(Adw.Application):
             return True, ""
         if name == "stop" and (busy or self.state == STARTING):
             self.stop()
-            return None if self.state == SAVING else (True, "Cancelled.")
+            return None if self.state == WORKING else (True, "Cancelled.")
         if not busy:
             return False, "Nothing is recording."
         if name == "pause":
@@ -478,4 +642,19 @@ class App(Adw.Application):
         elif name == "discard":
             self.discard()
             return True, "Deleted."
+        elif name == "rewind":
+            if rest and rest[0] != "mark" and not rest[0].isdigit():
+                return False, "Give a number of seconds, or: rewind mark"
+            if rest == ["mark"] and not self.take["markers"]:
+                return False, "There is no mark to go back to."
+            self.rewind(rest[0] if rest == ["mark"] else int(rest[0]) if rest else None)
+            return None if rest else (True, "Choose the point on the screen.")
+        elif name == "undo":
+            if not self.take.can_undo:
+                return False, "There is no rewind to undo."
+            self.undo()
+            return True, "The last rewind is undone. Paused."
+        elif name == "mark":
+            self.mark()
+            return True, f"Marked {self.elapsed:.1f} s."
         return True, self.state.capitalize() + "."

@@ -5,7 +5,6 @@
 
 import json
 import math
-import os
 import signal
 import struct
 import subprocess
@@ -20,7 +19,8 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "linux"))
 from demo_recorder import encoder  # noqa: E402
 from demo_recorder.gst import Gst, now  # noqa: E402
-from demo_recorder.recorder import Recorder, recover  # noqa: E402
+from demo_recorder.recorder import Recorder  # noqa: E402
+from demo_recorder.takes import Take, recover  # noqa: E402
 
 SIZE = (640, 360)
 RATE = 48000
@@ -33,9 +33,10 @@ def frame(level):
 class Clapper:
     """A white flash and a beep together, each half second, on the shared clock."""
 
-    dark, light = frame(16), frame(235)
+    dark, light = frame(90), frame(235)
 
-    def __init__(self):
+    def __init__(self, steady=False):
+        self.steady = steady  # a tone with no breaks, to hear clicks
         self.recorder = None
         self.stopped = False
         threading.Thread(target=self.beep, daemon=True).start()
@@ -51,7 +52,8 @@ class Clapper:
             while now() < at + 0.03:
                 time.sleep(0.002)
             if self.recorder:
-                loud = [int(12000 * math.sin(2 * math.pi * 1000 * n / RATE)) if (at + n / RATE) % 0.5 < 0.1 else 0
+                loud = [int(12000 * math.sin(2 * math.pi * 200 * (at + n / RATE))) for n in range(step)] if self.steady else [
+                        int(12000 * math.sin(2 * math.pi * 1000 * n / RATE)) if (at + n / RATE) % 0.5 < 0.1 else 0
                         for n in range(step)]
                 self.recorder.add_sound(at, b"".join(struct.pack("<hh", v, v) for v in loud))
             at += 0.01
@@ -79,29 +81,49 @@ def sound_starts(path):
     return [i * 0.005 for i in range(8, len(loud)) if loud[i] and not any(loud[i - 8:i])]
 
 
+def slopes(path):
+    """The biggest step between two neighbouring samples. A click is a big step."""
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-ac", "1", "-f", "s16le", "-"],
+                         capture_output=True, check=True).stdout
+    values = struct.unpack(f"<{len(raw) // 2}h", raw)
+    return max(abs(a - b) for a, b in zip(values[4000:-4000], values[4001:]))
+
+
+def darkest(path):
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-vf", "scale=1:1", "-pix_fmt", "gray", "-f",
+                          "rawvideo", "-"], capture_output=True, check=True).stdout
+    return min(raw)
+
+
 class Recording(unittest.TestCase):
     def setUp(self):
         self.folder = tempfile.TemporaryDirectory(prefix="demo-recorder-test-")
         self.addCleanup(self.folder.cleanup)
+        self.root = Path(self.folder.name) / "takes"
         self.path = Path(self.folder.name) / "out.mp4"
 
-    def record(self, hardware, script):
-        clap = Clapper()
-        recorder = Recorder(self.path, clap, SIZE, 30, hardware=hardware)
+    def take(self):
+        return Take.new(self.root, SIZE, 30, "good", 0, 300)
+
+    def piece(self, take, script, hardware=True, steady=False):
+        clap = Clapper(steady)
+        recorder = Recorder(take.next_piece(), clap, SIZE, 30, hardware=hardware)
         clap.recorder = recorder
         recorder.start()
         script(recorder)
         recorder.stop()
         clap.stopped = True
         self.assertIsNone(recorder.failed)
+        take.end_piece(recorder.frames)
         return recorder
 
     def in_step(self):
         lights, sounds = light_starts(self.path), sound_starts(self.path)
         self.assertGreater(len(lights), 4)
-        for light in lights[1:-1]:
-            nearest = min(sounds, key=lambda s: abs(s - light))
-            self.assertLess(abs(nearest - light), 0.05, f"picture {light:.3f} s, sound {nearest:.3f} s")
+        # A flash that is cut by a join has no start of its own, so leave the first and last out.
+        off = [min((s - light for s in sounds), key=abs) for light in lights[1:-1]]
+        self.assertLess(max(map(abs, off)), 0.05, off)
+        return off
 
     def test_pause_leaves_no_gap(self):
         def script(recorder):
@@ -111,7 +133,9 @@ class Recording(unittest.TestCase):
             recorder.resume()
             time.sleep(1.6)
 
-        recorder = self.record(True, script)
+        take = self.take()
+        recorder = self.piece(take, script)
+        take.render(self.path)
         video, audio, whole = probe(self.path)
         self.assertEqual((video["codec_name"], audio["codec_name"]), ("h264", "aac"))
         self.assertEqual((video["width"], video["height"]), SIZE)
@@ -121,27 +145,67 @@ class Recording(unittest.TestCase):
         self.in_step()
 
     def test_software_encoder(self):
-        self.record(False, lambda recorder: time.sleep(3))
+        take = self.take()
+        self.piece(take, lambda recorder: time.sleep(3), hardware=False)
+        take.render(self.path)
         self.assertAlmostEqual(float(probe(self.path)[0]["duration"]), 3, delta=0.1)
         self.in_step()
+
+    def test_rewind_joins_cleanly(self):
+        take = self.take()
+        self.piece(take, lambda recorder: time.sleep(2.4))
+        take.mark(1.5)
+        take.mark(2.2)
+        long = take.seconds
+        take.rewind(1.73)
+        self.assertEqual(take["markers"], [1.5])
+        take.undo()
+        self.assertAlmostEqual(take.seconds, long)
+        take.undo()
+        self.piece(take, lambda recorder: time.sleep(1.5))
+        take.rewind(take.seconds - 0.6)
+        self.piece(take, lambda recorder: time.sleep(1.8))
+        self.assertAlmostEqual(take.seconds, 1.73 + 0.9 + 1.8, delta=0.15)
+        take.render(self.path)
+        video, audio, _ = probe(self.path)
+        self.assertEqual(int(video["nb_frames"]), take.frames)
+        self.assertAlmostEqual(float(audio["duration"]), take.seconds, delta=0.06)
+        self.assertGreater(darkest(self.path), 70)
+        self.in_step()
+
+    def test_trim(self):
+        take = self.take()
+        self.piece(take, lambda recorder: time.sleep(3.6))
+        take.render(self.path, 0.71, 3.2)
+        self.assertAlmostEqual(float(probe(self.path)[0]["duration"]), 2.49, delta=0.04)
+        self.assertGreater(darkest(self.path), 70)
+        self.in_step()
+
+    def test_join_has_no_click(self):
+        take = self.take()
+        for _ in range(3):
+            self.piece(take, lambda recorder: time.sleep(0.8), steady=True)
+            take.rewind(take.seconds - 0.137)
+        take.render(self.path)
+        natural = 12000 * 2 * math.pi * 200 / RATE
+        self.assertLess(slopes(self.path), natural * 1.6)
 
     def test_crash_keeps_the_video(self):
         code = f"""
 import sys, time; sys.path[:0] = [{str(ROOT / 'linux')!r}, {str(ROOT / 'tests')!r}]
 from test_recorder import *
-clap = Clapper(); clap.recorder = Recorder({str(self.path)!r}, clap, SIZE, 30); clap.recorder.start(); time.sleep(20)
+take = Take.new({str(self.root)!r}, SIZE, 30, "good", 0, 300)
+clap = Clapper(); clap.recorder = Recorder(take.next_piece(), clap, SIZE, 30); clap.recorder.start(); time.sleep(20)
 """
         job = subprocess.Popen([sys.executable, "-c", code])
         time.sleep(5)
         job.send_signal(signal.SIGKILL)
         job.wait()
-        part = next(Path(self.folder.name).glob("*.recording.mp4"))
-        self.assertGreater(float(probe(part)[2]["duration"]), 2)
-        os.utime(part, (time.time() - 60,) * 2)
-        saved = recover(self.folder.name)
+        saved = recover(self.root, self.folder.name)
         self.assertEqual(len(saved), 1)
-        self.assertGreater(float(probe(saved[0])[0]["duration"]), 2)
-        subprocess.run(["ffmpeg", "-v", "error", "-xerror", "-i", str(saved[0]), "-f", "null", "-"], check=True)
+        self.path = saved[0]
+        self.assertGreater(float(probe(self.path)[0]["duration"]), 2)
+        self.in_step()
 
 
 class Budget(unittest.TestCase):

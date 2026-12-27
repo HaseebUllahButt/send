@@ -47,3 +47,16 @@ popover.bar .notice { padding: 0; }
 }
 .notice button { min-width: 32px; min-height: 32px; padding: 0; background: transparent; box-shadow: none; }
 .done-name { font-size: 1.25em; font-weight: 600; }
+
+.player { border-radius: 10px; }
+.timeline { color: @window_fg_color; }
+.heading { font-weight: 600; }
+popover.bar button.record { color: #fff; }
+popover.bar button.wide { padding: 0 8px; }
+popover.bar .rewind button:not(.record), popover.bar .more > button { padding: 0 12px; }
+popover.bar .rewind button:not(.record) { background: alpha(#fff, .09); }
+popover.bar .rewind button:disabled { opacity: .4; }
+popover.bar .rewind { padding-right: 8px; padding-top: 8px; }
+popover.bar .more { padding-right: 8px; }
+popover.bar menubutton > button { min-width: 36px; }
+popover.bar togglebutton:checked, popover.bar button:checked:not(.record) { background: alpha(#fff, .16); }
