@@ -1,0 +1,49 @@
+/* One red for recording. Everything else takes its colour from the desktop, light or dark. */
+@define-color rec #c8402f;
+@define-color rec_deep #ac3324;
+
+window.clear, window.clear > * { background: transparent; box-shadow: none; }
+
+button.record {
+  background: @rec; color: #fff; font-weight: 600; border-radius: 10px; padding: 8px 18px;
+  box-shadow: none; border: none; min-height: 28px;
+}
+button.record:hover { background: shade(@rec, 1.07); }
+button.record:active { background: @rec_deep; }
+button.big { min-height: 32px; font-size: 1.08em; }
+
+popover.bar > contents {
+  padding: 8px 8px 8px 16px; border-radius: 16px;
+  background: #262422; color: #f4f1ec; border: 1px solid alpha(#fff, .09);
+  box-shadow: 0 6px 20px alpha(#000, .28);
+}
+popover.bar button:not(.record) {
+  background: transparent; color: inherit; box-shadow: none; border: none; border-radius: 10px;
+  min-width: 36px; min-height: 36px; padding: 0;
+}
+popover.bar button:not(.record):hover { background: alpha(#fff, .1); }
+popover.bar button:not(.record):active { background: alpha(#fff, .17); }
+popover.bar button:focus-visible { outline: 2px solid alpha(#fff, .6); outline-offset: -2px; }
+.time { font-size: 1.15em; font-weight: 600; font-feature-settings: "tnum"; }
+.time.near { color: #f0b45c; }
+.time.over { color: #ff9384; }
+popover.bar .notice { padding: 0; }
+
+.panel { padding: 4px 24px 24px; }
+.mini { color: @window_fg_color; }
+.row { min-height: 44px; }
+.row > label { min-width: 104px; }
+.panel .level { color: @window_fg_color; }
+.quiet { opacity: .68; }
+
+.shapes button { min-width: 36px; min-height: 36px; padding: 0; border-radius: 10px; }
+.shape { min-width: 16px; min-height: 16px; border: 2px solid currentColor; }
+.shape.circle { border-radius: 999px; }
+.shape.rounded { border-radius: 5px; }
+.shape.square { border-radius: 1px; }
+
+.notice {
+  background: alpha(@rec, .12); border-radius: 10px; padding: 8px 6px 8px 14px;
+}
+.notice button { min-width: 32px; min-height: 32px; padding: 0; background: transparent; box-shadow: none; }
+.done-name { font-size: 1.25em; font-weight: 600; }

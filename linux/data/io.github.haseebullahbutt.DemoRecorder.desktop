@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Demo Recorder
+Comment=Record your screen, your face and your voice
+Exec=demo-recorder
+Icon=io.github.haseebullahbutt.DemoRecorder
+Terminal=false
+Categories=AudioVideo;Recorder;
+Keywords=screen;record;video;camera;demo;
+StartupNotify=true
