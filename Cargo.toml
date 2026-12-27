@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["core", "engine", "linux"]
+members = ["core", "engine", "linux", "linux/command"]
 
 [workspace.package]
 version = "0.2.0"

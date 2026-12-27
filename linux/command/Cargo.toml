@@ -1,0 +1,5 @@
+[package]
+name = "send"
+description = "The send command"
+version.workspace = true
+edition.workspace = true

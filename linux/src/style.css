@@ -12,8 +12,9 @@ button { background: none; border: none; box-shadow: none; outline: none; paddin
 button.tool { min-width: 40px; min-height: 40px; border-radius: 20px; }
 button.tool:hover { background: $lift; }
 button.tool:active { background: $press; }
-button.tool.off { color: $soft; }
-button.tool:disabled, button.row:disabled { opacity: 0.35; }
+button.tool.quiet { color: $soft; }
+button.tool.apart { margin-top: 6px; }
+button.tool:disabled, button.row:disabled { opacity: 0.32; }
 button:focus-visible { outline: 2px solid $ink; outline-offset: -2px; }
 
 .time { min-height: 26px; padding-top: 4px; font-size: 12px; font-weight: 600; font-feature-settings: "tnum"; }

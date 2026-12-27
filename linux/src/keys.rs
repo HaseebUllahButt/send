@@ -113,7 +113,7 @@ pub fn add() -> Result<String, String> {
     check(&config).map_err(|_| "Your niri settings already have an error, so nothing was changed. Run: niri validate")?;
     let had = fs::read_to_string(&extra).ok();
     fs::create_dir_all(folder.join("cfg")).map_err(words)?;
-    let command = env::current_exe().map_err(words)?;
+    let command = env::var_os("SEND_COMMAND").map(PathBuf::from).map_or_else(env::current_exe, Ok).map_err(words)?;
     fs::write(&extra, text(&folder, &command.display().to_string())).map_err(words)?;
     let mut said = "The side bar stays out of your videos, and the shortcut keys work now.".to_owned();
     if !included(&before) {

@@ -80,8 +80,10 @@ pub fn run(listener: UnixListener, words: Vec<String>) {
     glib::set_prgname(Some(crate::ID));
     gtk::Window::set_default_icon_name(crate::ID);
     theme::start();
+    let mut settings = Settings::load();
+    settings.muted = false; // never start with a silent microphone because of the last time
     let app = Rc::new(App {
-        settings: RefCell::new(Settings::load()), state: Cell::new(State::Ready), bar: RefCell::default(),
+        settings: RefCell::new(settings), state: Cell::new(State::Ready), bar: RefCell::default(),
         stage: RefCell::default(), card: RefCell::default(), studio: OnceCell::new(), devices: RefCell::default(),
         window: RefCell::default(), open: Cell::new(false), counted: Cell::new(false), armed: Cell::new(false),
         round: Cell::new(0), save_soon: RefCell::default(), waiting: RefCell::default(),
@@ -360,7 +362,7 @@ impl App {
     pub fn change(self: &Rc<Self>, what: impl FnOnce(&mut Settings)) {
         what(&mut self.settings.borrow_mut());
         if let Some(bar) = &*self.bar.borrow() {
-            bar.show_choices(self);
+            bar.show_choices();
         }
         if self.save_soon.borrow().is_none() {
             let me = self.clone();
@@ -402,6 +404,11 @@ impl App {
         let on = settings.face.visible && settings.camera != "none";
         let scale = self.monitor().map_or(1.0, |m| m.scale());
         studio.face(studio.size().filter(|_| on).map(|size| face::drawn(&settings.face, size, scale)));
+    }
+
+    /// True when there is a take to go back in, also during the countdown after a rewind.
+    pub fn has_take(&self) -> bool {
+        self.armed.get()
     }
 
     pub fn camera_on_off(self: &Rc<Self>) {
@@ -616,6 +623,7 @@ impl App {
             Event::Held => {}
             Event::Saving => {}
             Event::Saved(saved) => {
+                self.armed.set(false);
                 self.turn(State::Ready);
                 self.reply(true, &format!("Saved: {}", saved.path.display()));
                 self.close();
@@ -626,7 +634,10 @@ impl App {
                 let card = Card::new(self, saved);
                 self.card.replace(Some(card));
             }
-            Event::Discarded => self.turn(State::Ready),
+            Event::Discarded => {
+                self.armed.set(false);
+                self.turn(State::Ready);
+            }
             Event::Cancelled => {
                 self.stop_counting();
                 self.turn(State::Ready);

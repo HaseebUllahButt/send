@@ -15,6 +15,7 @@ use std::rc::{Rc, Weak};
 use std::time::Duration;
 
 const REST: Duration = Duration::from_secs(3);
+const TIMER: i32 = 28; // the height of the timer and the space below it
 const HOVER: Duration = Duration::from_millis(450);
 
 pub struct Bar {
@@ -24,12 +25,11 @@ pub struct Bar {
     pop: gtk::Popover,
     pill: gtk::Box,
     time: gtk::Label,
-    camera: Tool,
-    voice: Tool,
-    pause: Tool,
+    record: Tool,
     back: Tool,
-    before: Vec<gtk::Widget>,
-    during: Vec<gtk::Widget>,
+    retry: Tool,
+    pause: Tool,
+    shut: Tool,
     tip: gtk::Popover,
     tip_wait: RefCell<Option<glib::SourceId>>,
     side: gtk::Popover,
@@ -42,24 +42,44 @@ pub struct Bar {
     inside: Cell<bool>,
     drag: Cell<Option<(f64, f64)>>,
     notes: RefCell<Option<gtk::Popover>>,
+    voice: RefCell<Option<Glyph>>,
 }
 
-/// A round button with a picture, a name and maybe a key.
+/// A round button with a picture and a name. It is not a gtk::Button, because that one keeps
+/// the press for itself, and then the bar could not be dragged from there.
 #[derive(Clone)]
 pub struct Tool {
-    pub button: gtk::Button,
+    pub button: gtk::Box,
     pub glyph: Glyph,
     name: Rc<Cell<&'static str>>,
 }
 
 impl Tool {
-    pub fn new(kind: Kind, name: &'static str) -> Tool {
-        let glyph = Glyph::new(kind, 20);
-        let button = gtk::Button::builder().child(&glyph).halign(gtk::Align::Center).build();
-        button.add_css_class("tool");
+    pub fn new(kind: Kind, name: &'static str, size: i32) -> Tool {
+        let glyph = Glyph::new(kind, size);
+        let button = gtk::Box::builder().css_name("button").accessible_role(gtk::AccessibleRole::Button)
+            .halign(gtk::Align::Center).css_classes(["tool"]).build();
+        glyph.set_hexpand(true);
+        button.append(&glyph);
         let tool = Tool { button, glyph, name: Rc::new(Cell::new(name)) };
         tool.say(kind, name);
         tool
+    }
+
+    fn on_click(&self, act: impl Fn() + 'static) {
+        let click = gtk::GestureClick::new();
+        click.connect_pressed(|c, _, _, _| if let Some(w) = c.widget() { w.set_state_flags(gtk::StateFlags::ACTIVE, false) });
+        click.connect_stopped(|c| if let Some(w) = c.widget() { w.unset_state_flags(gtk::StateFlags::ACTIVE) });
+        click.connect_cancel(|c, _| if let Some(w) = c.widget() { w.unset_state_flags(gtk::StateFlags::ACTIVE) });
+        click.connect_released(move |click, _, x, y| {
+            let Some(widget) = click.widget() else { return };
+            widget.unset_state_flags(gtk::StateFlags::ACTIVE);
+            if widget.contains(x, y) {
+                click.set_state(gtk::EventSequenceState::Claimed);
+                act();
+            }
+        });
+        self.button.add_controller(click);
     }
 
     fn say(&self, kind: Kind, name: &'static str) {
@@ -86,17 +106,16 @@ impl Bar {
 
         let pill = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).build();
         pill.add_css_class("pill");
-        let time = gtk::Label::builder().label("0:00").css_classes(["time"]).build();
-        let camera = Tool::new(Kind::Line(glyph::VIDEO), "Camera");
-        let voice = Tool::new(Kind::Voice { muted: false }, "Microphone");
-        let pause = Tool::new(Kind::Line(glyph::PAUSE), "Pause");
-        let back = Tool::new(Kind::Rewind(settings.rewind_seconds as u32), "Rewind");
-        let record = Tool::new(Kind::Record, "Record");
-        let gear = Tool::new(Kind::Line(glyph::SETTINGS), "Settings");
-        let close = Tool::new(Kind::Line(glyph::CLOSE), "Close");
-        let stop = Tool::new(Kind::Stop, "Stop");
-        let retry = Tool::new(Kind::Line(glyph::RETRY), "Retry");
-        let more = Tool::new(Kind::Line(glyph::MORE), "More");
+        let time = gtk::Label::builder().label("0:00").css_classes(["time"]).visible(false).build();
+        let record = Tool::new(Kind::Record, "Record", 20);
+        let back = Tool::new(Kind::Rewind(settings.rewind_seconds as u32), "Rewind", 20);
+        let retry = Tool::new(Kind::Line(glyph::RETRY), "Retry", 20);
+        let pause = Tool::new(Kind::Line(glyph::PAUSE), "Pause", 20);
+        let gear = Tool::new(Kind::Line(glyph::SETTINGS), "Settings", 16);
+        let shut = Tool::new(Kind::Line(glyph::CLOSE), "Close", 16);
+        gear.button.add_css_class("quiet");
+        gear.button.add_css_class("apart");
+        shut.button.add_css_class("quiet");
         drop(settings);
 
         let pop = popover(&anchor);
@@ -110,21 +129,19 @@ impl Bar {
         let side = popover(&pill);
 
         let bar = Rc::new(Bar {
-            app: Rc::downgrade(app), peg, anchor, pop, pill, time: time.clone(),
-            camera: camera.clone(), voice: voice.clone(), pause: pause.clone(), back: back.clone(),
-            before: [&record, &camera, &voice, &gear, &close].iter().map(|t| t.button.clone().upcast()).collect(),
-            during: std::iter::once(time.upcast())
-                .chain([&stop, &pause, &back, &retry, &more].iter().map(|t| t.button.clone().upcast())).collect(),
+            app: Rc::downgrade(app), peg, anchor, pop, pill, time,
+            record: record.clone(), back: back.clone(), retry: retry.clone(), pause: pause.clone(), shut: shut.clone(),
             tip, tip_wait: RefCell::default(), side, side_for: Cell::new(""), count, number,
             at: Cell::default(), left: Cell::new(false), rest: RefCell::default(), inside: Cell::new(false),
-            drag: Cell::new(None), notes: RefCell::default(),
+            drag: Cell::new(None), notes: RefCell::default(), voice: RefCell::default(),
         });
-        for item in bar.before.iter().chain(&bar.during) {
-            bar.pill.append(item);
+        bar.pill.append(&bar.time);
+        for tool in [&record, &back, &retry, &pause, &gear, &shut] {
+            bar.pill.append(&tool.button);
         }
         let on = |tool: &Tool, key: &'static str, act: fn(&Rc<App>)| {
             let me = Rc::downgrade(&bar);
-            tool.button.connect_clicked(move |_| {
+            tool.on_click(move || {
                 let Some(bar) = me.upgrade() else { return };
                 bar.hide_tip();
                 if let Some(app) = bar.app.upgrade() {
@@ -133,22 +150,15 @@ impl Bar {
             });
             bar.hint(tool, key);
         };
-        on(&record, "go", |app| app.record());
-        on(&camera, "", |app| app.camera_on_off());
-        on(&voice, "mute", |app| app.mute());
-        on(&close, "", |app| app.close());
-        on(&stop, "go", |app| app.stop());
-        on(&pause, "toggle", |app| app.toggle());
+        on(&record, "go", |app| if app.state.get() == State::Ready { app.record() } else { app.stop() });
         on(&back, "rewind", |app| app.rewind(None));
         on(&retry, "retry", |app| app.retry());
+        on(&pause, "toggle", |app| app.toggle());
+        on(&shut, "", |app| app.close());
         let me = Rc::downgrade(&bar);
         let beside = gear.button.clone();
-        gear.button.connect_clicked(move |_| if let Some(bar) = me.upgrade() { bar.settings(&beside) });
+        gear.on_click(move || if let Some(bar) = me.upgrade() { bar.settings(&beside) });
         bar.hint(&gear, "");
-        let me = Rc::downgrade(&bar);
-        let beside = more.button.clone();
-        more.button.connect_clicked(move |_| if let Some(bar) = me.upgrade() { bar.more(&beside) });
-        bar.hint(&more, "");
         bar.hands();
         bar.settle();
         bar.show_state(State::Ready);
@@ -156,13 +166,14 @@ impl Bar {
     }
 
     pub fn show(&self) {
+        // The peg stays for the whole session. It cannot be seen, and the next time is quicker.
         self.peg.present();
         if place::layers() {
             self.pop.popup();
         } else {
             // X11 has to move the peg first. The pop-up follows from there.
             let (pop, peg) = (self.pop.clone(), self.peg.clone());
-            glib::timeout_add_local_once(Duration::from_millis(30), move || if peg.is_visible() { pop.popup() });
+            glib::timeout_add_local_once(Duration::from_millis(30), move || if peg.is_mapped() { pop.popup() });
         }
         self.wake();
     }
@@ -175,7 +186,6 @@ impl Bar {
         self.hide_tip();
         self.count(0, 1.0);
         self.pop.popdown();
-        self.peg.set_visible(false);
     }
 
     pub fn close_for_good(&self) {
@@ -218,7 +228,8 @@ impl Bar {
         self.pop.set_position(way);
         self.side.set_position(way);
         self.tip.set_position(way);
-        self.pop.set_offset(if self.left.get() { 1 } else { -1 }, 0);
+        let lift = if self.time.is_visible() { -TIMER / 2 } else { 0 };
+        self.pop.set_offset(if self.left.get() { 1 } else { -1 }, lift);
         self.side.set_offset(if self.left.get() { 4 } else { -4 }, 0);
     }
 
@@ -233,9 +244,10 @@ impl Bar {
 
     /// Drag any part of it. The bar moves under the pointer, so each step adds what is still missing.
     fn hands(self: &Rc<Self>) {
-        let drag = gtk::GestureDrag::builder().propagation_phase(gtk::PropagationPhase::Capture).build();
+        let drag = gtk::GestureDrag::builder().build();
         let me = Rc::downgrade(self);
         drag.connect_drag_update(move |gesture, dx, dy| {
+            eprintln!("drag {dx} {dy}");
             let Some(bar) = me.upgrade() else { return };
             if bar.drag.get().is_none() {
                 if dx.hypot(dy) < 8.0 {
@@ -445,21 +457,12 @@ impl Bar {
         self.side.is_visible() && self.side_for.get() == what
     }
 
-    fn settings(&self, at: &gtk::Button) {
+    fn settings(&self, at: &gtk::Box) {
         if self.is_open("settings") {
             return self.close_side();
         }
         if let Some(app) = self.app.upgrade() {
             self.open_side("settings", at, &options::settings(&app));
-        }
-    }
-
-    fn more(&self, at: &gtk::Button) {
-        if self.is_open("more") {
-            return self.close_side();
-        }
-        if let Some(app) = self.app.upgrade() {
-            self.open_side("more", at, &options::more(&app));
         }
     }
 
@@ -481,42 +484,47 @@ impl Bar {
     // What it shows --------------------------------------------------------
 
     pub fn show_state(&self, state: State) {
-        let ready = state == State::Ready;
-        for item in &self.before {
-            item.set_visible(ready);
-        }
-        for item in &self.during {
-            item.set_visible(!ready);
+        let going = matches!(state, State::Recording | State::Paused);
+        if state == State::Ready {
+            self.record.say(Kind::Record, "Record");
+        } else {
+            self.record.say(Kind::Stop, "Stop");
         }
         if state == State::Paused {
             self.pause.say(Kind::Line(glyph::PLAY), "Continue");
         } else {
             self.pause.say(Kind::Line(glyph::PAUSE), "Pause");
         }
-        for tool in [&self.pause, &self.back] {
-            tool.button.set_sensitive(!matches!(state, State::Starting | State::Saving));
-        }
-        if let Some(app) = self.app.upgrade() {
-            self.show_choices(&app);
-        }
+        // During a countdown, another press goes further back.
+        let back = going || (state == State::Starting && self.app.upgrade().is_some_and(|a| a.has_take()));
+        self.record.button.set_sensitive(state != State::Saving);
+        self.back.button.set_sensitive(back);
+        self.retry.button.set_sensitive(back);
+        self.pause.button.set_sensitive(going);
+        self.shut.button.set_sensitive(state == State::Ready);
+        self.show_choices();
+        // The timer comes on top. Lift the bar by half of it, so the buttons stay where they are.
+        self.time.set_visible(state != State::Ready);
+        self.pop.set_offset(if self.left.get() { 1 } else { -1 }, if state == State::Ready { 0 } else { -TIMER / 2 });
         self.close_side();
         self.wake();
     }
 
-    pub fn show_choices(&self, app: &App) {
-        let settings = app.settings.borrow();
-        let on = settings.camera != "none";
-        self.camera.say(Kind::Line(if on { glyph::VIDEO } else { glyph::VIDEO_OFF }), if on { "Turn off the camera" } else { "Turn on the camera" });
-        let muted = settings.muted || settings.microphone == "none";
-        self.voice.say(Kind::Voice { muted }, if muted { "Unmute" } else { "Mute" });
-        for (tool, off) in [(&self.camera, !on), (&self.voice, muted)] {
-            if off { tool.button.add_css_class("off") } else { tool.button.remove_css_class("off") }
+    pub fn show_choices(&self) {
+        if let Some(app) = self.app.upgrade() {
+            self.back.say(Kind::Rewind(app.settings.borrow().rewind_seconds as u32), "Rewind");
         }
-        self.back.say(Kind::Rewind(settings.rewind_seconds as u32), "Rewind");
     }
 
+    /// The ring in the open settings follows the voice.
     pub fn level(&self, level: f32) {
-        self.voice.glyph.set_level(level);
+        if let Some(glyph) = &*self.voice.borrow() {
+            glyph.set_level(level);
+        }
+    }
+
+    pub fn show_voice(&self, glyph: Option<Glyph>) {
+        self.voice.replace(glyph);
     }
 
     pub fn show_time(&self, seconds: f64, planned: f64) {

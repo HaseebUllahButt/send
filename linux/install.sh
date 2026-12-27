@@ -3,13 +3,14 @@
 #   install.sh            install, and ask before it adds missing system packages
 #   install.sh --niri     also add the niri shortcut keys, with no question
 #   install.sh --remove   remove the app (your recordings and settings stay)
-# SEND_BIN=/a/file uses a program that is already built.
+# SEND_BIN=/a/folder uses programs that are already built (send and send-app).
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 id=io.github.haseebullahbutt.Send
 data=${XDG_DATA_HOME:-$HOME/.local/share}
 settings=${XDG_CONFIG_HOME:-$HOME/.config}
 bin=$HOME/.local/bin
+lib=$HOME/.local/lib/send
 
 # Another program may already be called "send" (some mail tools are). Never replace it.
 ours() { grep -qs "io.github.haseebullahbutt.Send\|send_recorder" "$1"; }
@@ -29,7 +30,7 @@ if [ "${1:-}" = --remove ]; then
     "$bin/$command" niri remove
     rm "$bin/$command"
   fi
-  rm -rf "$data/send" "$data/applications/$id.desktop" "$data/icons/hicolor/scalable/apps/$id.svg"
+  rm -rf "$lib" "$data/send" "$data/applications/$id.desktop" "$data/icons/hicolor/scalable/apps/$id.svg"
   echo "Send is removed. Your recordings are still there."
   exit
 fi
@@ -73,9 +74,9 @@ get() { # why, packages
 
 # The program: one that is given, a ready one from the download page, or build it here.
 program=${SEND_BIN:-}
-works() { [ -x "$1" ] && "$1" --version >/dev/null 2>&1; }
-if [ -z "$program" ] && [ -x "$here/send" ]; then
-  program=$here/send # from the download
+works() { [ -x "$1/send-app" ] && "$1/send-app" --version >/dev/null 2>&1; }
+if [ -z "$program" ] && [ -x "$here/send-app" ]; then
+  program=$here # from the download
   works "$program" || get "Send needs these packages:" "$use" || true
   works "$program" || { echo "The ready program does not start on this system. Get the source and run this again."; exit 1; }
 fi
@@ -85,21 +86,20 @@ if [ -z "$program" ]; then
   can_build || get "Send is built on this computer. That needs these packages:" "$use $build" || true
   can_build || { echo "Send cannot be built yet. Add the packages above, then run this again."; exit 1; }
   echo "Building Send. The first time takes a minute or two."
-  cargo build --release --quiet --manifest-path "$root/Cargo.toml" -p send
-  program=${CARGO_TARGET_DIR:-$root/target}/release/send
+  cargo build --release --quiet --manifest-path "$root/Cargo.toml" -p send-app -p send
+  program=${CARGO_TARGET_DIR:-$root/target}/release
 fi
 
-if lost=$("$program" check 2>&1); then :; else
+if lost=$("$program/send-app" check 2>&1); then :; else
   get "Some video and sound parts are missing: $lost" "$use" || true
-  "$program" check >/dev/null 2>&1 || echo "Still missing: $("$program" check 2>&1 || true)"
+  "$program/send-app" check >/dev/null 2>&1 || echo "Still missing: $("$program/send-app" check 2>&1 || true)"
 fi
 
 if [ -x "$bin/$command" ]; then "$bin/$command" quit >/dev/null 2>&1 || true; fi
-mkdir -p "$bin" "$data/applications" "$data/icons/hicolor/scalable/apps"
-cp "$program" "$bin/.$command.new"
-chmod 755 "$bin/.$command.new"
-mv "$bin/.$command.new" "$bin/$command"
+mkdir -p "$bin" "$lib" "$data/applications" "$data/icons/hicolor/scalable/apps"
 rm -rf "$data/send" # an older version lived here
+install -m 755 "$program/send-app" "$lib/send-app"
+install -m 755 "$program/send" "$bin/$command"
 cp "$here/data/$id.svg" "$data/icons/hicolor/scalable/apps/"
 sed "s|^Exec=.*|Exec=$bin/$command|" "$here/data/$id.desktop" > "$data/applications/$id.desktop"
 update-desktop-database "$data/applications" 2>/dev/null || true

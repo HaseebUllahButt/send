@@ -1,6 +1,6 @@
 //! What opens beside the bar: the settings and the "more" list. One column of plain rows.
 
-use crate::app::App;
+use crate::app::{App, State};
 use crate::glyph::{self, Glyph, Kind};
 use crate::{keys, place};
 use gtk::prelude::*;
@@ -72,6 +72,12 @@ impl Pages {
     fn opens(&self, name: &str, now: &str, open: impl Fn(&Pages) + 'static) {
         let line = row(&[label(name).upcast_ref(), value(now).upcast_ref(),
                          Glyph::new(Kind::Line(glyph::NEXT), 14).upcast_ref()]);
+        if name == "Microphone" && now != "Off" && let Some(bar) = &*self.app.bar.borrow() {
+            let level = Glyph::new(Kind::Level, 20);
+            let inside = line.child().and_downcast::<gtk::Box>().expect("a row");
+            inside.insert_child_after(&level, inside.first_child().as_ref());
+            bar.show_voice(Some(level));
+        }
         let me = self.clone();
         line.connect_clicked(move |_| open(&me));
         self.list.append(&line);
@@ -108,6 +114,39 @@ impl Pages {
                 .collect();
             me.choices(name, &words, all, back, |_| {});
         });
+    }
+
+    /// What is needed less often while it records.
+    fn actions(&self) {
+        self.clear();
+        let app = &self.app;
+        let studio = app.studio();
+        let muted = app.settings.borrow().muted;
+        let add = |path: &'static str, name: &str, key: &str, on: bool, act: fn(&Rc<App>)| {
+            let line = row(&[Glyph::new(Kind::Line(path), 18).upcast_ref(), label(name).upcast_ref(),
+                             value(&keys::shortcut(key).filter(|_| !key.is_empty()).unwrap_or_default()).upcast_ref()]);
+            line.set_sensitive(on);
+            let app = app.clone();
+            line.connect_clicked(move |_| {
+                if let Some(bar) = &*app.bar.borrow() {
+                    bar.close_side();
+                }
+                act(&app);
+            });
+            self.list.append(&line);
+        };
+        add(if muted { glyph::MIC } else { glyph::MIC_OFF }, if muted { "Unmute" } else { "Mute" }, "mute", true, |a| a.mute());
+        add(glyph::MARK, "Mark this point", "mark", true, |a| a.mark());
+        if !studio.markers().is_empty() {
+            add(glyph::TURN_BACK, "Go back to the mark", "", true, |a| a.rewind_to_mark());
+        }
+        if studio.can_undo() {
+            add(glyph::UNDO, "Undo the rewind", "", true, |a| a.undo());
+        }
+        if !app.settings.borrow().notes.trim().is_empty() {
+            add(glyph::NOTES, "My notes", "", true, |a| if let Some(bar) = &*a.bar.borrow() { bar.notes() });
+        }
+        add(glyph::DELETE, "Delete this take", "", true, |a| a.discard());
     }
 
     fn main(&self) {
@@ -312,40 +351,11 @@ fn pages(app: &Rc<App>) -> Pages {
     Pages { app: app.clone(), list }
 }
 
+/// Before a recording: the settings. During one: what is useful then, and the settings one step away.
 pub fn settings(app: &Rc<App>) -> gtk::Box {
     let pages = pages(app);
-    pages.main();
+    if app.state.get() == State::Ready { pages.main() } else { pages.actions() }
     pages.list
-}
-
-/// While it records: the actions that are needed less often.
-pub fn more(app: &Rc<App>) -> gtk::Box {
-    let list = pages(app).list;
-    list.set_width_request(248);
-    let studio = app.studio();
-    let muted = app.settings.borrow().muted;
-    let add = |path: &'static str, name: &str, key: &str, on: bool, act: fn(&Rc<App>)| {
-        let line = row(&[Glyph::new(Kind::Line(path), 18).upcast_ref(), label(name).upcast_ref(),
-                         value(&keys::shortcut(key).filter(|_| !key.is_empty()).unwrap_or_default()).upcast_ref()]);
-        line.set_sensitive(on);
-        let app = app.clone();
-        line.connect_clicked(move |_| {
-            if let Some(bar) = &*app.bar.borrow() {
-                bar.close_side();
-            }
-            act(&app);
-        });
-        list.append(&line);
-    };
-    add(glyph::MARK, "Mark this point", "mark", true, |a| a.mark());
-    add(glyph::TURN_BACK, "Go back to the mark", "", !studio.markers().is_empty(), |a| a.rewind_to_mark());
-    add(glyph::UNDO, "Undo the rewind", "", studio.can_undo(), |a| a.undo());
-    add(if muted { glyph::MIC } else { glyph::MIC_OFF }, if muted { "Unmute" } else { "Mute" }, "mute", true, |a| a.mute());
-    if !app.settings.borrow().notes.trim().is_empty() {
-        add(glyph::NOTES, "My notes", "", true, |a| if let Some(bar) = &*a.bar.borrow() { bar.notes() });
-    }
-    add(glyph::DELETE, "Delete this take", "", true, |a| a.discard());
-    list
 }
 
 pub fn show_in_folder(path: &Path) {

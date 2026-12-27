@@ -39,8 +39,8 @@ pub enum Kind {
     Rewind(u32),
     Record,
     Stop,
-    /// The microphone with a ring that follows the voice.
-    Voice { muted: bool },
+    /// A small ring that follows the voice.
+    Level,
 }
 
 mod imp {
@@ -71,7 +71,7 @@ mod imp {
     impl WidgetImpl for Glyph {
         fn measure(&self, _way: gtk::Orientation, _for: i32) -> (i32, i32, i32, i32) {
             let size = match self.kind.get() {
-                Kind::Record | Kind::Voice { .. } => 40,
+                Kind::Record => 40,
                 _ => self.size.get(),
             };
             (size, size, -1, -1)
@@ -111,15 +111,12 @@ mod imp {
                     pen.append_color(&red, &square);
                     pen.pop();
                 }
-                Kind::Voice { muted } => {
-                    self.line(pen, if muted { MIC_OFF } else { MIC }, 18.0, &ink);
-                    if !muted {
-                        ring(pen, 15.25, 1.5, 0.0, 1.0, &ink.with_alpha(ink.alpha() * 0.14));
-                        let level = self.level.get().clamp(0.0, 1.0);
-                        if level > 0.01 {
-                            // Grows from the bottom, the same on both sides.
-                            ring(pen, 15.25, 2.0, 0.25 - level / 2.0, level, &ink);
-                        }
+                Kind::Level => {
+                    ring(pen, 6.5, 2.0, 0.0, 1.0, &ink.with_alpha(ink.alpha() * 0.18));
+                    let level = self.level.get().clamp(0.0, 1.0);
+                    if level > 0.01 {
+                        // Grows from the bottom, the same on both sides.
+                        ring(pen, 6.5, 2.0, 0.25 - level / 2.0, level, &ink);
                     }
                 }
             }

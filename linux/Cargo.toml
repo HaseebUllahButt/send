@@ -1,11 +1,11 @@
 [package]
-name = "send"
+name = "send-app"
 description = "Records your screen, your face and your voice"
 version.workspace = true
 edition.workspace = true
 
 [[bin]]
-name = "send"
+name = "send-app"
 path = "src/main.rs"
 
 [dependencies]
