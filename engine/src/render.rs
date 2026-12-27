@@ -63,7 +63,7 @@ fn same_header(parts: &[Part]) -> Result<bool> {
     let mut first: Option<Vec<u8>> = None;
     for part in parts {
         let mut header = None;
-        read(&part.file, true, Some(1), |_, caps| {
+        read(&part.file, true, 30, Some(1), |_, caps, _| {
             let data = caps.structure(0).and_then(|s| s.get::<gst::Buffer>("codec_data").ok());
             header = data.and_then(|b| b.map_readable().ok().map(|m| m.to_vec()));
             Ok(())
@@ -104,7 +104,7 @@ fn write(take: &Take, path: &Path, parts: &[Part], encode: Option<&str>) -> Resu
     out.get("mux").set_property("faststart-file", take.folder.join("faststart.tmp").to_string_lossy().as_ref());
     let (video, audio) = (out.source("video"), out.source("audio"));
     let step = RATE / fps as usize * FRAME;
-    let mut count = 0u64;
+    let mut count = 0u64; // frames of time in the file so far
     let fill = |count: &mut u64| -> Result<()> {
         out.play()?;
         for (index, part) in parts.iter().enumerate() {
@@ -112,37 +112,46 @@ fn write(take: &Take, path: &Path, parts: &[Part], encode: Option<&str>) -> Resu
             if let Some(voice) = &mut voice {
                 let _ = voice.seek(SeekFrom::Start(part.begin * step as u64));
             }
-            let mut number = 0;
-            read(&part.file, copy, part.end, |frame, caps| {
-                number += 1;
-                if number <= part.begin {
+            let start = *count;
+            // Sound up to this frame of the file.
+            let mut speak = |count: &mut u64, until: u64| -> Result<()> {
+                while *count < until {
+                    let mut data = vec![0; step];
+                    if let Some(voice) = &mut voice {
+                        fill_from(voice, &mut data);
+                    }
+                    if *count == start && index > 0 {
+                        fade_in(&mut data, 0);
+                    }
+                    if part.end == Some(part.begin + *count - start + 1) && index + 1 < parts.len() {
+                        fade_out(&mut data);
+                    }
+                    let mut heard = gst::Buffer::from_slice(data);
+                    stamp(&mut heard, *count, fps);
+                    audio.push_buffer(heard).map_err(|_| broken(&out))?;
+                    *count += 1;
+                }
+                Ok(())
+            };
+            // A frame keeps its own place, so a frame that was skipped while recording moves nothing.
+            read(&part.file, copy, fps, part.end, |frame, caps, place| {
+                if place < part.begin {
                     return Ok(());
                 }
-                if *count == 0 {
+                let place = start + place - part.begin;
+                if video.caps().is_none() {
                     video.set_caps(Some(caps));
                 }
                 let flags = gst::BufferCopyFlags::MEMORY | gst::BufferCopyFlags::FLAGS;
                 let mut fresh = frame.copy_region(flags, ..).map_err(|e| e.to_string())?;
-                stamp(&mut fresh, *count, fps);
-                let mut data = vec![0; step];
-                if let Some(voice) = &mut voice {
-                    fill_from(voice, &mut data);
-                }
-                if number == part.begin + 1 && index > 0 {
-                    fade_in(&mut data, 0);
-                }
-                if part.end == Some(number) && index + 1 < parts.len() {
-                    fade_out(&mut data);
-                }
-                let mut heard = gst::Buffer::from_slice(data);
-                stamp(&mut heard, *count, fps);
-                *count += 1;
-                let sent = video.push_buffer(fresh).and_then(|_| audio.push_buffer(heard));
-                match (sent, out.error()) {
-                    (Ok(_), None) => Ok(()),
-                    (_, error) => Err(error.unwrap_or_else(|| "The file could not be written.".into())),
-                }
+                stamp(&mut fresh, place, fps);
+                video.push_buffer(fresh).map_err(|_| broken(&out))?;
+                speak(count, place + 1)?;
+                out.error().map_or(Ok(()), Err)
             })?;
+            if let Some(end) = part.end {
+                speak(count, start + end - part.begin)?;
+            }
         }
         if *count == 0 {
             return Err("There is no picture in this take.".into());
@@ -159,6 +168,10 @@ fn write(take: &Take, path: &Path, parts: &[Part], encode: Option<&str>) -> Resu
     let result = fill(&mut count);
     out.stop(Duration::from_secs(2));
     result
+}
+
+fn broken(out: &Pipeline) -> String {
+    out.error().unwrap_or_else(|| "The file could not be written.".into())
 }
 
 fn stamp(buffer: &mut gst::Buffer, count: u64, fps: u64) {
@@ -180,12 +193,13 @@ fn fill_from(file: &mut File, data: &mut [u8]) {
     }
 }
 
-/// Calls `each` for every frame of a piece, up to `end`. `copy` gives the encoded frames.
+/// Calls `each` with every frame of a piece and its place, up to `end`. `copy` gives the encoded frames.
 fn read(
     file: &Path,
     copy: bool,
+    fps: u64,
     end: Option<u64>,
-    mut each: impl FnMut(&gst::BufferRef, &gst::Caps) -> Result<()>,
+    mut each: impl FnMut(&gst::BufferRef, &gst::Caps, u64) -> Result<()>,
 ) -> Result<()> {
     let how = if copy {
         "video/x-h264,stream-format=avc,alignment=au"
@@ -203,12 +217,18 @@ fn read(
     let sink = job.sink("out");
     let mut go = || {
         job.play()?;
-        let (mut count, mut heard) = (0, Instant::now());
-        while end.is_none_or(|end| count < end) {
+        let (mut first, mut heard) = (None, Instant::now());
+        loop {
             if let Some(sample) = sink.try_pull_sample(gst::ClockTime::from_mseconds(200)) {
                 let (Some(buffer), Some(caps)) = (sample.buffer(), sample.caps_owned()) else { continue };
-                each(buffer, &caps)?;
-                (count, heard) = (count + 1, Instant::now());
+                let at = buffer.pts().map_or(0, |t| t.nseconds());
+                let place = at.saturating_sub(*first.get_or_insert(at));
+                let place = (place * fps + 500_000_000) / 1_000_000_000;
+                if end.is_some_and(|end| place >= end) {
+                    break;
+                }
+                each(buffer, &caps, place)?;
+                heard = Instant::now();
             } else if sink.is_eos() || job.error().is_some() {
                 break;
             } else if heard.elapsed() > Duration::from_secs(10) {

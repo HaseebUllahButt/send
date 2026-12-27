@@ -60,7 +60,7 @@ pub struct Inner {
     bubble: Option<Bubble>,
     pub timeline: Mutex<Timeline>,
     voice: Mutex<Voice>,
-    frames: AtomicU64,
+    pub frames: AtomicU64,
     pub dropped: AtomicU64,
     closing: AtomicBool,
     failed: Mutex<Option<String>>,
@@ -100,6 +100,8 @@ impl Recorder {
         } else {
             String::new()
         };
+        // A part of the file is closed at each key picture, every two seconds. A shorter time for parts
+        // would sometimes close one right before a key picture, and a file with that loses frames after a crash.
         let mut text = format!(
             "appsrc name=video format=time is-live=false max-bytes=0 caps=\"{picture}\" ! \
              queue max-size-buffers=8 max-size-bytes=0 max-size-time=0 ! {mix}videoconvert ! {} ! \
@@ -107,7 +109,7 @@ impl Recorder {
              appsrc name=audio format=time is-live=false max-bytes=0 caps=\"{}\" ! \
              queue max-size-time=3000000000 max-size-bytes=0 max-size-buffers=0 ! audioconvert ! {} ! \
              aacparse ! queue ! mux. \
-             mp4mux name=mux fragment-duration=1000 fragment-mode=first-moov-then-finalise ! \
+             mp4mux name=mux fragment-duration=5000 fragment-mode=first-moov-then-finalise ! \
              filesink name=file async=false buffer-mode=unbuffered",
             plan.encoder.text(kbps, fps * 2),
             sound::caps(),

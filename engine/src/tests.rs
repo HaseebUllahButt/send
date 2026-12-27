@@ -229,6 +229,25 @@ fn software_encoder() {
 }
 
 #[test]
+fn a_skipped_frame_moves_nothing() {
+    let room = Room::new("skip");
+    let mut take = room.take();
+    let clap = Clapper::new();
+    let mut recorder = recorder(&mut take, &clap, true, false);
+    recorder.begin();
+    wait(1.15);
+    recorder.inner.frames.fetch_add(6, SeqCst);
+    wait(1.6);
+    take.end_piece(recorder.stop().0).unwrap();
+    piece(&mut take, &[1.0], true, false);
+    render(&take, &room.video(), 0.0, None, true).unwrap();
+    let Facts { video, audio } = probe(&room.video());
+    assert_eq!(number(&video["nb_frames"]) as u64, take.frames() - 6);
+    near(number(&audio["duration"]), take.seconds(), 0.06);
+    in_step(&room.video());
+}
+
+#[test]
 fn rewind_joins_cleanly() {
     let room = Room::new("rewind");
     let mut take = room.take();
@@ -280,7 +299,7 @@ fn a_crash_keeps_the_video() {
         .env("SEND_CRASH", &room.0)
         .spawn()
         .unwrap();
-    wait(4.5);
+    wait(5.5);
     child.kill().unwrap();
     child.wait().unwrap();
     let settings = Settings { folder: room.0.to_string_lossy().into(), ..Default::default() };
@@ -397,6 +416,14 @@ fn studio() {
     near(kept[0].seconds, before - 1.0 + 0.5, 0.2);
     studio.save_take(kept[0].folder.clone());
     near(next(&events, "Saved").unwrap().seconds, kept[0].seconds, 0.01);
+    // A part of the screen.
+    let area = Target::Area { monitor: String::new(), area: [0.25, 0.0, 0.75, 0.5] };
+    studio.arm(settings.clone(), area);
+    next(&events, "Armed");
+    assert_eq!(studio.size(), Some((960, 540)));
+    studio.discard();
+    next(&events, "Discarded");
+    assert_eq!((studio.size(), crate::earlier_takes(&settings.takes_folder()).len()), (None, 0));
     // A window: the face is drawn into the video.
     studio.arm(Settings { record: "window".into(), ..settings }, Target::Window("1".into()));
     studio.face(Some(crate::DrawnFace { x: 40, y: 500, size: 180, radius: 90.0, mirror: true }));

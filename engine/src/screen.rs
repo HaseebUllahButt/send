@@ -327,7 +327,8 @@ fn routes(kind: Kind, fps: u32) -> Vec<String> {
     let mut found = Vec::new();
     let desktop = env::var("XDG_CURRENT_DESKTOP").unwrap_or_default().to_lowercase();
     if ["sway", "wlroots", "river", "labwc", "wayfire"].iter().any(|name| desktop.contains(name)) {
-        found.push(plain.clone()); // their portal can crash when it shares graphics memory
+        // Their portal can crash, most of all when it shares graphics memory. It starts again by itself.
+        found.extend([plain.clone(), plain.clone(), plain.clone()]);
     }
     if has("glupload") {
         let to_nv12 = "glupload ! glcolorconvert ! video/x-raw(memory:GLMemory),format=NV12 ! gldownload";
@@ -358,6 +359,8 @@ struct Inner {
     line: Mutex<Option<Arc<Pipeline>>>,
     stream: Mutex<Option<Stream>>,
     route: Mutex<String>,
+    /// The last permission, for when the stream itself is gone.
+    restore: Mutex<Option<String>>,
     ready: AtomicBool,
     closed: AtomicBool,
     breaks: Mutex<Vec<f64>>,
@@ -382,6 +385,7 @@ impl Capture {
             line: Mutex::default(),
             stream: Mutex::new(Some(stream)),
             route: Mutex::default(),
+            restore: Mutex::default(),
             ready: AtomicBool::new(false),
             closed: AtomicBool::new(false),
             breaks: Mutex::default(),
@@ -406,10 +410,17 @@ impl Capture {
                 Ok(false) => {}
                 Err(error) => problem = error,
             }
-            thread::sleep(Duration::from_millis(200));
-            if let Err(NoScreen::Failed(error)) = inner.again() {
-                problem = error;
-                break;
+            eprintln!("send: this way to read the screen did not work: {route}. {problem}");
+            for _ in 0..4 {
+                thread::sleep(Duration::from_millis(250));
+                match inner.again() {
+                    Ok(()) => break,
+                    Err(NoScreen::Failed(error)) => problem = error,
+                    Err(cancelled) => {
+                        inner.close();
+                        return Err(cancelled);
+                    }
+                }
             }
         }
         inner.close();
@@ -446,10 +457,17 @@ impl Inner {
     }
 
     fn again(&self) -> Result<()> {
-        let mut stream = self.stream.lock().unwrap();
-        if let Some(old) = stream.take() {
-            *stream = Some(old.again(self.kind, &self.target)?);
-        }
+        let old = self.stream.lock().unwrap().take();
+        let fresh = match old {
+            Some(old) => {
+                if let Some(restore) = old.restore() {
+                    *self.restore.lock().unwrap() = Some(restore);
+                }
+                old.again(self.kind, &self.target)
+            }
+            None => Stream::open(self.kind, &self.target, self.restore.lock().unwrap().clone()),
+        }?;
+        *self.stream.lock().unwrap() = Some(fresh);
         Ok(())
     }
 
@@ -545,11 +563,12 @@ impl Inner {
         if self.closed.load(SeqCst) {
             return;
         }
+        eprintln!("send: the screen stopped, so it is opened again. {text}");
         {
             let mut breaks = self.breaks.lock().unwrap();
             breaks.retain(|t| now() - t < 20.0);
             breaks.push(now());
-            if breaks.len() > 3 {
+            if breaks.len() > 25 {
                 (self.lost)(text);
                 return;
             }
@@ -560,13 +579,27 @@ impl Inner {
                 old.stop(Duration::from_millis(300));
             }
             let route = self.route.lock().unwrap().clone();
-            let opened = self.again().is_ok() && self.clone().start(&route).is_ok();
-            if self.closed.load(SeqCst) {
-                self.close();
-            } else if !opened {
+            // The part of the desktop that shares the screen may have to start again first.
+            for _ in 0..12 {
+                if self.closed.load(SeqCst) {
+                    return;
+                }
+                let opened = match self.again() {
+                    Ok(()) => self.clone().start(&route).map(drop),
+                    Err(NoScreen::Failed(error)) => Err(error),
+                    Err(NoScreen::Cancelled) => Err("The desktop said no.".into()),
+                };
+                if let Err(error) = &opened {
+                    eprintln!("send: the screen did not open. {error}");
+                } else {
+                    if self.closed.load(SeqCst) {
+                        self.close();
+                    }
+                    return;
+                }
                 thread::sleep(Duration::from_millis(500));
-                self.broke(text);
             }
+            (self.lost)(text);
         });
     }
 }
