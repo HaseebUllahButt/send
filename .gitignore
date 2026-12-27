@@ -3,3 +3,4 @@ __pycache__/
 mac/.build/
 mac/build/
 *.app
+target/
