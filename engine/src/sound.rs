@@ -40,6 +40,9 @@ impl Sound {
             let source = if fake() {
                 env::var("SEND_FAKE_MIC")
                     .unwrap_or_else(|_| "audiotestsrc is-live=true wave=sine freq=440 volume=0.3".into())
+            } else if cfg!(target_os = "macos") {
+                // A number, or nothing for the one that the Mac uses.
+                mic.parse::<u32>().map_or("osxaudiosrc".into(), |number| format!("osxaudiosrc device={number}"))
             } else if mic == "default" || mic.is_empty() {
                 format!("pulsesrc {pulse}")
             } else {
@@ -50,7 +53,8 @@ impl Sound {
                  level name=level interval=50000000 post-messages=true ! queue ! mix."
             );
         }
-        if system {
+        // A Mac gives no app the sound of the computer.
+        if system && !cfg!(target_os = "macos") {
             let source = if fake() {
                 "audiotestsrc is-live=true wave=sine freq=1000 volume=0.2".into()
             } else {

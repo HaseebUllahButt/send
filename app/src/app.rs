@@ -183,6 +183,21 @@ fn watch(listener: UnixListener, ready: Arc<OnceLock<()>>) {
     });
 }
 
+static POST: OnceLock<Post> = OnceLock::new();
+
+/// What a shortcut key does, where the app takes the keys itself.
+fn pressed<const N: usize>(_: &mut Idle, _: &mut Tx) {
+    if let Some(post) = POST.get() {
+        post(Box::new(|app, _| match keys::KEYS[N].0 {
+            "go" => app.go_key(),
+            "mute" => app.mute(),
+            _ if matches!(app.state, State::Ready | State::Saving) => {}
+            "toggle" => app.toggle(),
+            what => app.act(what),
+        }));
+    }
+}
+
 pub fn run(listener: UnixListener, words: Vec<String>) {
     let ready: Arc<OnceLock<()>> = Arc::default();
     if let Ok(copy) = listener.try_clone() {
@@ -191,6 +206,19 @@ pub fn run(listener: UnixListener, words: Vec<String>) {
     let mut settings = Settings::load();
     settings.muted = false; // never start with a silent microphone because of the last time
     let mut rune = Rune::new(AppSpec::new("Send", (10.0, 10.0), || Idle, |_: &Idle, _: &mut Cx<Idle>| el())).windowless();
+    if let Some(held) = keys::direct() {
+        let all: [fn(&mut Idle, &mut Tx); 6] = [pressed::<0>, pressed::<1>, pressed::<2>, pressed::<3>, pressed::<4>, pressed::<5>];
+        for (key, act) in keys::KEYS.iter().zip(all) {
+            rune = rune.global_shortcut_named(&format!("{held}+{}", key.1), key.0, key.2, act);
+        }
+    }
+    // A Mac does not start an open app again. It only tells it.
+    rune = rune.on_reopen(|_, _, _| {
+        if let Some(post) = POST.get() {
+            post(Box::new(|app, _| app.show()));
+        }
+        true
+    });
     let me: Arc<OnceLock<OverlayHandle<App>>> = Arc::default();
     let line = me.clone();
     let post: Post = Arc::new(move |act| if let Some(peg) = line.get() {
@@ -199,6 +227,7 @@ pub fn run(listener: UnixListener, words: Vec<String>) {
             app.settle(tx);
         });
     });
+    let _ = POST.set(post.clone());
     let send = post.clone();
     let out: Out = Arc::new(move |say| send(Box::new(move |app, tx| app.hear(say, tx))));
 
@@ -255,6 +284,10 @@ pub fn run(listener: UnixListener, words: Vec<String>) {
 }
 
 impl App {
+    fn screen_number(&self) -> usize {
+        self.screens.iter().position(|s| s.name == self.settings.monitor).unwrap_or(0)
+    }
+
     fn screen(&self) -> Screen {
         let named = self.screens.iter().find(|s| s.name == self.settings.monitor);
         named.or(self.screens.first()).cloned().unwrap_or_else(|| screens(&[]).remove(0))
@@ -1107,7 +1140,7 @@ impl App {
         }
         self.show();
         let settings = self.settings.clone();
-        let monitor = self.screen().name;
+        let monitor = if cfg!(target_os = "macos") { self.screen_number().to_string() } else { self.screen().name };
         let target = match (settings.record.as_str(), settings.area) {
             ("area", Some(area)) => Target::Area { monitor, area },
             ("window", _) => match (&self.window, send_engine::windows().is_empty()) {

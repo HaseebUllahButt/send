@@ -52,7 +52,8 @@ fn main() {
         Ok(listener) => listener,
         Err(why) => say((false, format!("Send could not start. {why}"))),
     };
-    if env::var_os("SEND_STAY").is_none() {
+    // A Mac app may not split itself. There the `send` command starts it in the background.
+    if env::var_os("SEND_STAY").is_none() && !cfg!(target_os = "macos") {
         // SAFETY: there is only this one thread yet.
         unsafe {
             match libc::fork() {
@@ -81,9 +82,13 @@ fn missing() -> Vec<&'static str> {
         return vec!["gstreamer"];
     }
     let lost = |all: &[&'static str]| !all.iter().any(|name| gst::ElementFactory::find(name).is_some());
-    let needed: [&[&str]; 10] = [
-        &["pipewiresrc"], &["v4l2src"], &["pulsesrc"], &["mp4mux"], &["h264parse"], &["aacparse"], &["jpegdec"],
-        &["ximagesrc"], &["x264enc", "openh264enc"], &["avenc_aac", "fdkaacenc", "voaacenc"],
+    if cfg!(target_os = "macos") {
+        let parts = [["avfvideosrc"], ["osxaudiosrc"], ["mp4mux"], ["h264parse"], ["aacparse"], ["x264enc"], ["avenc_aac"]];
+        return parts.iter().filter(|part| lost(*part)).map(|part| part[0]).collect();
+    }
+    let needed: [&[&str]; 11] = [
+        &["videoconvertscale"], &["pipewiresrc"], &["v4l2src"], &["pulsesrc"], &["mp4mux"], &["h264parse"], &["aacparse"],
+        &["jpegdec"], &["ximagesrc"], &["x264enc", "openh264enc"], &["avenc_aac", "fdkaacenc", "voaacenc"],
     ];
     let mut missing: Vec<_> = needed.iter().filter(|all| lost(all)).map(|all| all[0]).collect();
     let drivers = ["/usr/share", "/usr/local/share", "/etc", "/run/opengl-driver/share"];

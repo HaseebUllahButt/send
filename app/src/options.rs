@@ -136,8 +136,10 @@ fn items(s: &Side) -> Vec<Item> {
             let sound = now.system_sound;
             all.push(Item::Open("Camera", device_now(s, true), Page::Camera));
             all.push(Item::Open("Microphone", device_now(s, false), Page::Microphone));
-            all.push(Item::Switch("System sound", sound,
-                Say::Set(Arc::new(move |s| s.system_sound = !sound), Then::Devices, Page::Main)));
+            if !cfg!(target_os = "macos") {
+                all.push(Item::Switch("System sound", sound,
+                    Say::Set(Arc::new(move |s| s.system_sound = !sound), Then::Devices, Page::Main)));
+            }
             all.push(Item::Open("Quality", named(QUALITY, &now.quality), Page::Quality));
             all.push(Item::Open("Size limit", shown(LIMIT, &now.limit_mb), Page::Limit));
             all.push(Item::Open("Countdown", shown(COUNTDOWN, &now.countdown), Page::Countdown));
@@ -202,7 +204,7 @@ fn items(s: &Side) -> Vec<Item> {
         }
         Page::Record => {
             all.push(Item::Head("Record", Page::More));
-            for &(name, id) in RECORD {
+            for &(name, id) in RECORD.iter().filter(|r| r.1 != "window" || !cfg!(target_os = "macos")) {
                 let say = match id {
                     "area" => Say::AreaFirst,
                     "window" if !s.windows.is_empty() => Say::Page(Page::Windows),

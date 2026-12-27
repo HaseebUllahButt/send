@@ -320,6 +320,35 @@ fn crash_child() {
     wait(20.0);
 }
 
+#[test]
+#[ignore = "needs a camera, real or virtual"]
+fn finds_a_camera() {
+    init().unwrap();
+    let (tell, news) = channel();
+    let (picture, lost) = (tell.clone(), tell);
+    let camera = crate::camera::Camera::open("auto".into(), None, move |f| drop(picture.send(Ok(f.width))), move |why| drop(lost.send(Err(why))));
+    assert_eq!(news.recv_timeout(Duration::from_secs(10)), Ok(Ok(crate::camera::SIDE)), "cameras: {:?}", crate::cameras());
+    camera.close();
+}
+
+#[test]
+#[ignore = "records the screen of this computer for two seconds"]
+fn records_this_screen() {
+    let room = Room::new("screen");
+    let settings = Settings { folder: room.0.to_string_lossy().into(), microphone: "none".into(), ..Default::default() };
+    let (tell, events) = channel();
+    let studio = Studio::new(move |event| drop(tell.send(event)));
+    studio.arm(settings, Target::Monitor(String::new()));
+    next(&events, "Armed");
+    studio.go();
+    next(&events, "Recording");
+    wait(2.0);
+    studio.finish();
+    let saved = next(&events, "Saved").unwrap();
+    println!("{:?}", probe(&saved.path).video);
+    near(saved.seconds, 2.0, 0.4);
+}
+
 /// Waits for an event. Fails on a problem, or after ten seconds.
 fn next(events: &Receiver<Event>, wanted: &str) -> Option<Saved> {
     loop {

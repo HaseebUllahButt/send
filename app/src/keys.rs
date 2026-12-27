@@ -20,6 +20,14 @@ pub fn on_niri() -> bool {
     env::var_os("NIRI_SOCKET").is_some() && env::var_os("WAYLAND_DISPLAY").is_some()
 }
 
+/// On a Mac and on X11 the app takes the keys itself. This is what is held down with them.
+pub fn direct() -> Option<&'static str> {
+    if cfg!(target_os = "macos") {
+        return Some("Ctrl+Alt");
+    }
+    env::var_os("WAYLAND_DISPLAY").is_none().then_some("Super+Alt")
+}
+
 fn folder() -> PathBuf {
     let base = env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()).map(PathBuf::from);
     base.unwrap_or_else(|| Path::new(&env::var_os("HOME").unwrap_or_default()).join(".config")).join("niri")
@@ -96,6 +104,10 @@ pub fn installed() -> bool {
 
 /// "Super+Alt+Z" when that key works here, else nothing.
 pub fn shortcut(name: &str) -> Option<String> {
+    if let Some(held) = direct() {
+        let held = if cfg!(target_os = "macos") { "Control+Option" } else { held };
+        return KEYS.iter().find(|k| k.0 == name).map(|k| format!("{held}+{}", k.1));
+    }
     if !installed() {
         return None;
     }

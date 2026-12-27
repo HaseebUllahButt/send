@@ -10,7 +10,8 @@ pub struct Encoder {
     hardware: bool,
 }
 
-const ENCODERS: [Encoder; 5] = [
+const ENCODERS: [Encoder; 6] = [
+    Encoder { name: "vtenc_h264", hardware: true },
     Encoder { name: "nvh264enc", hardware: true },
     Encoder { name: "vah264enc", hardware: true },
     Encoder { name: "vah264lpenc", hardware: true },
@@ -22,6 +23,9 @@ impl Encoder {
     pub fn text(&self, kbps: u32, gop: u32) -> String {
         match self.name {
             "nvh264enc" => format!("nvh264enc name=enc bitrate={kbps} gop-size={gop}"),
+            "vtenc_h264" => format!(
+                "vtenc_h264 name=enc bitrate={kbps} max-keyframe-interval={gop} realtime=true allow-frame-reordering=false"
+            ),
             "x264enc" => format!(
                 "x264enc name=enc bitrate={kbps} key-int-max={gop} speed-preset=veryfast vbv-buf-capacity=2000 bframes=0"
             ),

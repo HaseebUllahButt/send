@@ -26,12 +26,15 @@ pub enum Kind {
     Niri,
     Portal,
     X11,
+    Mac,
 }
 
 pub fn kind() -> Kind {
     let set = |name| env::var_os(name).is_some_and(|v| !v.is_empty());
     if env::var("SEND_FAKE").is_ok_and(|v| v.contains("screen")) {
         Kind::Fake
+    } else if cfg!(target_os = "macos") {
+        Kind::Mac
     } else if !set("WAYLAND_DISPLAY") {
         Kind::X11
     } else if set("NIRI_SOCKET") {
@@ -167,6 +170,15 @@ impl Stream {
             )),
             Kind::Niri => Self::niri(target),
             Kind::Portal => Self::portal(target, restore),
+            // The name of a screen is its number here.
+            Kind::Mac => {
+                let screen = match target {
+                    Target::Window(_) => return Err("A Mac can record the whole screen or an area.".into()),
+                    Target::Monitor(name) | Target::Area { monitor: name, .. } => name.parse::<u32>(),
+                };
+                let screen = screen.map_or(String::new(), |number| format!("device-index={number}"));
+                Ok(Stream::Plain(format!("avfvideosrc capture-screen=true capture-screen-cursor=true {screen}")))
+            }
             Kind::X11 => {
                 let place = match target {
                     Target::Window(id) => format!("xid={}", id.parse::<u32>().map_err(|_| "Choose the window first.")?),
@@ -321,7 +333,7 @@ fn routes(kind: Kind, fps: u32) -> Vec<String> {
     let plain = "video/x-raw ! videoconvert".to_owned();
     match kind {
         Kind::Fake => return vec!["videoconvert".into()],
-        Kind::X11 => return vec![format!("video/x-raw,framerate={fps}/1 ! videoconvert")],
+        Kind::X11 | Kind::Mac => return vec![format!("video/x-raw,framerate={fps}/1 ! videoconvert")],
         _ => {}
     }
     let mut found = Vec::new();

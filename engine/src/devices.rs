@@ -16,6 +16,9 @@ pub fn cameras() -> Vec<Device> {
     if camera::fake() {
         return vec![device("/dev/fake", "Test camera")];
     }
+    if cfg!(target_os = "macos") {
+        return known("Video/Source", "device-index");
+    }
     let mut found: Vec<(u32, Device)> = Vec::new();
     for entry in fs::read_dir("/sys/class/video4linux").into_iter().flatten().flatten() {
         let node = entry.file_name().to_string_lossy().into_owned();
@@ -45,11 +48,16 @@ pub fn microphones() -> Vec<Device> {
     if sound::fake() {
         return vec![device("fake", "Test microphone")];
     }
+    known("Audio/Source", "device")
+}
+
+/// The devices that GStreamer lists. `setting` is the setting that picks one, a number on a Mac and a name on Linux.
+fn known(class: &str, setting: &str) -> Vec<Device> {
     if pipe::init().is_err() {
         return Vec::new();
     }
     let monitor = gst::DeviceMonitor::new();
-    monitor.add_filter(Some("Audio/Source"), None);
+    monitor.add_filter(Some(class), None);
     let mut found: Vec<Device> = Vec::new();
     if monitor.start().is_ok() {
         for one in monitor.devices() {
@@ -57,8 +65,9 @@ pub fn microphones() -> Vec<Device> {
             if class.as_deref() == Some("monitor") {
                 continue;
             }
-            let part = one.create_element(None).ok().filter(|e| e.find_property("device").is_some());
-            let id = part.and_then(|e| e.property::<Option<String>>("device")).unwrap_or_default();
+            let part = one.create_element(None).ok().filter(|e| e.find_property(setting).is_some());
+            let value = part.map(|e| e.property_value(setting));
+            let id = value.and_then(|v| v.get::<String>().ok().or_else(|| v.get::<i32>().ok().map(|n| n.to_string()))).unwrap_or_default();
             if !id.is_empty() && !id.ends_with(".monitor") && found.iter().all(|d| d.id != id) {
                 found.push(device(&id, &one.display_name()));
             }

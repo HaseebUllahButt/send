@@ -1,4 +1,4 @@
-# Makes the ready programs. A tag such as v0.2.0 puts them on the releases page.
+# Checks the recorder and makes the ready programs. A tag such as v0.2.0 puts them on the releases page.
 name: build
 on:
   workflow_dispatch:
@@ -8,10 +8,15 @@ permissions:
   contents: write
 jobs:
   linux:
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update -q && sudo apt-get install -qy libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav gstreamer1.0-pipewire ffmpeg
+      - name: Packages
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy libunwind-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev gstreamer1.0-plugins-base \
+            gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav gstreamer1.0-pipewire \
+            ffmpeg "linux-modules-extra-$(uname -r)"
       - run: rustup toolchain install stable --profile minimal && rustup default stable
       - uses: actions/cache@v4
         with:
@@ -21,7 +26,11 @@ jobs:
             target
           key: linux-${{ hashFiles('Cargo.lock') }}
       - run: cargo build --release --locked -p send-app -p send
-      - run: cargo test --release --locked -p send-core -p send-app --lib
+      - run: cargo test --release --locked -p send-core -p send-engine -p send-app --lib
+      - name: A virtual camera
+        run: |
+          sudo modprobe vivid && sleep 1 && sudo chmod a+rw /dev/video*
+          cargo test --release --locked -p send-engine --lib -- --ignored --exact tests::finds_a_camera --nocapture
       - name: Pack
         run: |
           mkdir -p out/send && cp -r linux/* LICENSE README.md target/release/send target/release/send-app out/send/
@@ -30,5 +39,39 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: linux, path: send-linux-x86_64.tar.gz }
       - if: startsWith(github.ref, 'refs/tags/')
-        run: gh release create "$GITHUB_REF_NAME" --generate-notes 2>/dev/null || true; gh release upload "$GITHUB_REF_NAME" send-linux-x86_64.tar.gz --clobber
+        run: gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes "See the README." || true; gh release upload "$GITHUB_REF_NAME" send-linux-x86_64.tar.gz --clobber
+        env: { GH_TOKEN: "${{ github.token }}" }
+  mac:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install --quiet gstreamer pkgconf ffmpeg || true
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: mac-${{ hashFiles('Cargo.lock') }}
+      - run: cargo build --release --locked -p send-app -p send
+      - run: cargo test --release --locked -p send-core -p send-engine -p send-app --lib
+      - name: Record the screen of this computer
+        continue-on-error: true
+        run: cargo test --release --locked -p send-engine --lib -- --ignored --exact tests::records_this_screen --nocapture
+      - name: Pack
+        run: |
+          mkdir -p out/send && cp mac/install.sh LICENSE README.md out/send/ && bash mac/bundle.sh target/release out/send
+          out/send/Send.app/Contents/MacOS/send-app --version && out/send/Send.app/Contents/MacOS/send-app check
+          tar czf send-mac-arm64.tar.gz -C out send
+      - name: Open the app
+        continue-on-error: true
+        run: |
+          mkdir -p ~/Applications && cp -R out/send/Send.app ~/Applications/ && SEND=~/Applications/Send.app/Contents/MacOS/send
+          $SEND open; sleep 4; $SEND status; screencapture -x screen.png; ls -la screen.png; $SEND quit
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: mac, path: "send-mac-arm64.tar.gz\nscreen.png" }
+      - if: startsWith(github.ref, 'refs/tags/')
+        run: gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes "See the README." || true; gh release upload "$GITHUB_REF_NAME" send-mac-arm64.tar.gz --clobber
         env: { GH_TOKEN: "${{ github.token }}" }

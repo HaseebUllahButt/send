@@ -11,7 +11,7 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 /// Pixels on each side of the picture.
-const SIDE: u32 = 480;
+pub const SIDE: u32 = 480;
 
 enum News {
     First,
@@ -39,6 +39,9 @@ impl Camera {
                 let _ = before.tell.send(News::Stop);
                 before.thread.take().map(JoinHandle::join);
             }
+            // "auto" is the first camera. A computer without one simply shows no face.
+            let device = if device == "auto" { crate::cameras().first().map(|c| c.id.clone()) } else { Some(device) };
+            let Some(device) = device else { return };
             for route in routes(&device) {
                 let made = Pipeline::new(
                     &format!(
@@ -97,6 +100,9 @@ fn routes(device: &str) -> Vec<String> {
         return vec![format!("{source} ! video/x-raw,width=1280,height=720,framerate=30/1")];
     }
     let device = device.replace(['"', ' '], "");
+    if cfg!(target_os = "macos") {
+        return vec![format!("avfvideosrc device-index={device}")];
+    }
     ["image/jpeg,width=1280,height=720,framerate=30/1 ! jpegdec", "image/jpeg ! jpegdec", "video/x-raw"]
         .iter()
         .map(|route| format!("v4l2src device={device} ! {route}"))
