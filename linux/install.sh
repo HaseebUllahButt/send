@@ -1,17 +1,24 @@
 #!/usr/bin/env bash
-# Installs Demo Recorder for this user. Run it again to update.
+# Installs Send for this user. Run it again to update.
 #   install.sh            install, and ask before adding missing system packages
 #   install.sh --remove   remove the app (your recordings and settings stay)
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-id=io.github.haseebullahbutt.DemoRecorder
+id=io.github.haseebullahbutt.Send
 data=${XDG_DATA_HOME:-$HOME/.local/share}
-app=$data/demo-recorder
+app=$data/send
 bin=$HOME/.local/bin
+settings=${XDG_CONFIG_HOME:-$HOME/.config}
+
+# Another program may already be called "send" (some mail tools are). Never replace it.
+command=send
+other=$(type -ap send | while read -r found; do grep -qs send_recorder "$found" || { echo "$found"; break; }; done || true)
+[ -z "$other" ] || command=send-recorder
 
 if [ "${1:-}" = --remove ]; then
-  rm -rf "$app" "$bin/demo-recorder" "$data/applications/$id.desktop" "$data/icons/hicolor/scalable/apps/$id.svg"
-  echo "Demo Recorder is removed. Your recordings are still there."
+  [ ! -f "$bin/$command" ] || rm "$bin/$command"
+  rm -rf "$app" "$data/applications/$id.desktop" "$data/icons/hicolor/scalable/apps/$id.svg"
+  echo "Send is removed. Your recordings are still there."
   exit
 fi
 
@@ -69,21 +76,36 @@ if [ -n "$lost" ]; then
   fi
 fi
 
+# Until December 2026 this app was called Demo Recorder. Move its settings, and clear its old menu entry.
+old=io.github.haseebullahbutt.DemoRecorder
+if [ -f "$settings/demo-recorder/settings.json" ]; then
+  mkdir -p "$settings/send"
+  [ -e "$settings/send/settings.json" ] || mv "$settings/demo-recorder/settings.json" "$settings/send/"
+  rm -f "$settings/demo-recorder/settings.json"
+  rmdir "$settings/demo-recorder" 2>/dev/null || true
+fi
+rm -rf "$data/demo-recorder"
+rm -f "$bin/demo-recorder" "$data/applications/$old.desktop" "$data/icons/hicolor/scalable/apps/$old.svg"
+
 mkdir -p "$app" "$bin" "$data/applications" "$data/icons/hicolor/scalable/apps"
-rm -rf "$app/demo_recorder"
-cp -r "$here/demo_recorder" "$app/"
-rm -rf "$app/demo_recorder/__pycache__"
-cat > "$bin/demo-recorder" <<S
+rm -rf "$app/send_recorder"
+cp -r "$here/send_recorder" "$app/"
+rm -rf "$app/send_recorder/__pycache__"
+cat > "$bin/$command" <<S
 #!/bin/sh
-PYTHONPATH="$app" exec /usr/bin/env python3 -m demo_recorder "\$@"
+PYTHONPATH="$app" exec /usr/bin/env python3 -m send_recorder "\$@"
 S
-chmod +x "$bin/demo-recorder"
+chmod +x "$bin/$command"
 cp "$here/data/$id.svg" "$data/icons/hicolor/scalable/apps/"
-sed "s|^Exec=.*|Exec=$bin/demo-recorder|" "$here/data/$id.desktop" > "$data/applications/$id.desktop"
+sed "s|^Exec=.*|Exec=$bin/$command|" "$here/data/$id.desktop" > "$data/applications/$id.desktop"
 update-desktop-database "$data/applications" 2>/dev/null || true
 gtk-update-icon-cache -q "$data/icons/hicolor" 2>/dev/null || true
 
-echo "Demo Recorder is ready. Open it from your app menu, or type: demo-recorder"
+echo "Send is ready. Open it from your app menu, or type: $command"
+if [ -n "$other" ]; then
+  echo "You already have another program called send ($other). It was not changed."
+  echo "So the command for this app is send-recorder. Use that name in place of send."
+fi
 case ":$PATH:" in *":$bin:"*) ;; *) echo "To use the command, add $bin to your PATH." ;; esac
 lost=$(missing || true)
 [ -z "$lost" ] || echo "Still missing: $lost"

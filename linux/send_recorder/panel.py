@@ -162,7 +162,7 @@ def face_controls(face):
 
 class Panel(Adw.ApplicationWindow):
     def __init__(self, app):
-        super().__init__(application=app, title="Demo Recorder", resizable=False, default_width=400)
+        super().__init__(application=app, title="Send", resizable=False, default_width=400)
         self.app, self.config, self.face = app, app.config, app.face
         header = Adw.HeaderBar()
         header.add_css_class("flat")

@@ -13,25 +13,25 @@ from gi.repository import Gio, GLib  # noqa: E402
 from . import APP_ID, VERSION  # noqa: E402
 
 PATH = "/" + APP_ID.replace(".", "/")
-HELP = """Demo Recorder: records your screen, your face and your voice.
+HELP = """Send: records your screen, your face and your voice.
 
-  demo-recorder             open the window
-  demo-recorder start       start with your last choices
-  demo-recorder stop        finish and save
-  demo-recorder pause       pause
-  demo-recorder resume      continue
-  demo-recorder toggle      pause or continue (good for one shortcut key)
-  demo-recorder rewind 10   go back 10 seconds and record again from there
-  demo-recorder rewind mark go back to the last mark
-  demo-recorder rewind      choose the point on a timeline
-  demo-recorder undo        undo the last rewind
-  demo-recorder mark        mark a good point
-  demo-recorder restart     start again (the old take is kept)
-  demo-recorder discard     stop and delete this take
-  demo-recorder mute        mute or unmute the microphone
-  demo-recorder face WHAT   top-left, top-right, bottom-left, bottom-right, circle, rounded,
+  send             open the window
+  send start       start with your last choices
+  send stop        finish and save
+  send pause       pause
+  send resume      continue
+  send toggle      pause or continue (good for one shortcut key)
+  send rewind 10   go back 10 seconds and record again from there
+  send rewind mark go back to the last mark
+  send rewind      choose the point on a timeline
+  send undo        undo the last rewind
+  send mark        mark a good point
+  send restart     start again (the old take is kept)
+  send discard     stop and delete this take
+  send mute        mute or unmute the microphone
+  send face WHAT   top-left, top-right, bottom-left, bottom-right, circle, rounded,
                             square, bigger, smaller, show, hide, toggle, mirror
-  demo-recorder status      what it is doing now
+  send status      what it is doing now
 """
 COMMANDS = ("start", "stop", "pause", "resume", "toggle", "restart", "rewind", "undo", "mark", "discard", "mute", "face", "status")
 
@@ -73,8 +73,8 @@ def main():
         if words and words[0] not in ("start", "face"):
             print("Nothing is recording.")
             return 1
-        log = open(os.path.join(GLib.get_user_runtime_dir(), "demo-recorder.log"), "w")
-        subprocess.Popen([sys.executable, "-m", "demo_recorder", "--app"] + (["quiet"] if words else []),
+        log = open(os.path.join(GLib.get_user_runtime_dir(), "send.log"), "w")
+        subprocess.Popen([sys.executable, "-m", "send_recorder", "--app"] + (["quiet"] if words else []),
                          stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
         if not words:
             return 0

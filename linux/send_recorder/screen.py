@@ -19,7 +19,7 @@ import gi
 gi.require_version("Gio", "2.0")
 from gi.repository import Gio  # noqa: E402
 
-FAKE = os.environ.get("DEMO_RECORDER_FAKE", "")
+FAKE = os.environ.get("SEND_FAKE", "")
 
 
 def session_kind():
@@ -40,7 +40,7 @@ def niri_hides_controls():
     for path in glob.glob(folder + "/**/*.kdl", recursive=True):
         try:
             with open(path) as file:
-                if any("demo-recorder-private" in line and not line.strip().startswith("//") for line in file):
+                if any("send-private" in line and not line.strip().startswith("//") for line in file):
                     return True
         except OSError:
             continue
@@ -140,7 +140,7 @@ class PortalStream:
             self.context.pop_thread_default()
 
     def _request(self, method, build, wait=30):
-        token = "demo" + secrets.token_hex(6)
+        token = "send" + secrets.token_hex(6)
         sender = self.bus.get_unique_name()[1:].replace(".", "_")
         path = f"/org/freedesktop/portal/desktop/request/{sender}/{token}"
         answer = []
@@ -168,7 +168,7 @@ class PortalStream:
     def _open(self, target, restore):
         u, s = (lambda v: GLib.Variant("u", v)), (lambda v: GLib.Variant("s", v))
         session = self._request("CreateSession", lambda t: GLib.Variant(
-            "(a{sv})", ({"handle_token": t, "session_handle_token": s("demo" + secrets.token_hex(6))},)))
+            "(a{sv})", ({"handle_token": t, "session_handle_token": s("send" + secrets.token_hex(6))},)))
         self.session = session["session_handle"]
         modes = self.bus.call_sync(self.NAME, self.PATH, "org.freedesktop.DBus.Properties", "Get",
                                    GLib.Variant("(ss)", (self.CAST, "AvailableCursorModes")), None,

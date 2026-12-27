@@ -9,13 +9,13 @@ import sys
 import time
 from pathlib import Path
 
-os.environ["DEMO_RECORDER_FAKE"] = "camera,mic"
-os.environ["DEMO_RECORDER_FAKE_CAMERA"] = "videotestsrc is-live=true pattern=red"
+os.environ["SEND_FAKE"] = "camera,mic"
+os.environ["SEND_FAKE_CAMERA"] = "videotestsrc is-live=true pattern=red"
 
 
 def app(*words):
     try:
-        out = subprocess.run([sys.executable, "-m", "demo_recorder", *words], capture_output=True, text=True, timeout=12)
+        out = subprocess.run([sys.executable, "-m", "send_recorder", *words], capture_output=True, text=True, timeout=12)
     except subprocess.TimeoutExpired:
         for job in Path("/proc").glob("[0-9]*"):
             try:
@@ -26,7 +26,7 @@ def app(*words):
                 pass
         time.sleep(0.5)
         print("NO ANSWER to", words)
-        print(open(os.environ["XDG_RUNTIME_DIR"] + "/demo-recorder.log").read()[-6000:])
+        print(open(os.environ["XDG_RUNTIME_DIR"] + "/send.log").read()[-6000:])
         print(open(os.environ["WORK"] + "/xdpw.log").read()[-600:])
         sys.exit(1)
     print(" ".join(words), "->", out.stdout.strip().replace("\n", " | "), out.stderr.strip())
@@ -84,5 +84,5 @@ assert len(before) == len(after) == len(end) == 1, "the face must be there exact
 middle = lambda box: ((box[0] + box[2]) / 2 / 480 * 1600, (box[1] + box[3]) / 2 / 270 * 900)  # noqa: E731
 for found, wanted in ((middle(before[0]), (1462, 762)), (middle(after[0]), (802, 442)), (middle(end[0]), (802, 442))):
     assert abs(found[0] - wanted[0]) < 12 and abs(found[1] - wanted[1]) < 12, (found, wanted)
-print(open(os.environ["XDG_RUNTIME_DIR"] + "/demo-recorder.log").read()[-1500:])
+print(open(os.environ["XDG_RUNTIME_DIR"] + "/send.log").read()[-1500:])
 print("GOOD")

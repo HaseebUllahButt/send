@@ -7,7 +7,7 @@ from .gst import Gst, Pipeline, on_sample
 
 RATE = 48000
 FRAME = 4  # two channels, two bytes each
-FAKE = os.environ.get("DEMO_RECORDER_FAKE", "")
+FAKE = os.environ.get("SEND_FAKE", "")
 CAPS = f"audio/x-raw,format=S16LE,rate={RATE},channels=2,layout=interleaved"
 
 
@@ -22,17 +22,17 @@ class AudioCapture:
         parts = []
         if mic:
             if "mic" in FAKE:
-                source = os.environ.get("DEMO_RECORDER_FAKE_MIC", "audiotestsrc is-live=true wave=sine freq=440 volume=0.3")
+                source = os.environ.get("SEND_FAKE_MIC", "audiotestsrc is-live=true wave=sine freq=440 volume=0.3")
             else:
                 device = "" if mic == "default" else f' device="{mic}"'
-                source = f"pulsesrc{device} buffer-time=80000 latency-time=10000 client-name=\"Demo Recorder\""
+                source = f"pulsesrc{device} buffer-time=80000 latency-time=10000 client-name=\"Send\""
             parts.append(f"{source} ! audioconvert ! audioresample ! {CAPS} ! volume name=mute ! "
                          "level name=level interval=50000000 post-messages=true ! queue ! mix.")
         if system:
             if "mic" in FAKE:
                 source = "audiotestsrc is-live=true wave=sine freq=1000 volume=0.2"
             else:
-                source = "pulsesrc device=@DEFAULT_MONITOR@ buffer-time=80000 latency-time=10000 client-name=\"Demo Recorder\""
+                source = "pulsesrc device=@DEFAULT_MONITOR@ buffer-time=80000 latency-time=10000 client-name=\"Send\""
             parts.append(f"{source} ! audioconvert ! audioresample ! {CAPS} ! queue ! mix.")
         self.pipeline = None
         if not parts:

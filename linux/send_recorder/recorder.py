@@ -151,13 +151,13 @@ class Recorder:
             if self.failed:
                 return
             waiting = self.video.get_property("current-level-buffers")
-            if waiting > self.fps:  # this computer cannot keep up, so skip this frame
+            if waiting > self.fps * 2:  # this computer cannot keep up, so skip this frame
                 self.frames += 1
                 self.dropped += 1
             else:
                 self._push_frame()
             with self.lock:
-                if length - self.samples / RATE > 0.8:  # the microphone stopped sending
+                if length - self.samples / RATE > 1.3:  # the microphone stopped sending
                     self._silence_until(length - 0.4)
             if self.limit and length - checked >= 1:
                 checked = length

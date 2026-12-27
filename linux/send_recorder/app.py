@@ -17,7 +17,7 @@ from .stage import CORNERS, Face, StageWindow, texture_from
 from .takes import Take, recover
 
 INTERFACE = """
-<node><interface name="io.github.haseebullahbutt.DemoRecorder">
+<node><interface name="io.github.haseebullahbutt.Send">
   <method name="Run"><arg type="as" direction="in"/><arg type="b" direction="out"/><arg type="s" direction="out"/></method>
 </interface></node>"""
 

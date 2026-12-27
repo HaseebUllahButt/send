@@ -232,13 +232,13 @@ class Stage(Gtk.Widget):
 
 class StageWindow(Gtk.Window):
     def __init__(self, app, face, monitor_name, on_double_click):
-        super().__init__(application=app, title="Demo Recorder face", decorated=False)
+        super().__init__(application=app, title="Send face", decorated=False)
         self.add_css_class("clear")
         self.stage = Stage(face, on_double_click)
         self.placed_for = None
         self.set_child(self.stage)
         Layer.init_for_window(self)
-        Layer.set_namespace(self, "demo-recorder-face")
+        Layer.set_namespace(self, "send-face")
         Layer.set_layer(self, Layer.Layer.OVERLAY)
         Layer.set_exclusive_zone(self, -1)
         Layer.set_keyboard_mode(self, Layer.KeyboardMode.NONE)

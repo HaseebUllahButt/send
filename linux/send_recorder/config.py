@@ -31,7 +31,7 @@ DEFAULTS = {
 
 
 def _home(kind, fallback):
-    return Path(os.environ.get(kind) or Path.home() / fallback) / "demo-recorder"
+    return Path(os.environ.get(kind) or Path.home() / fallback) / "send"
 
 
 FILE = _home("XDG_CONFIG_HOME", ".config") / "settings.json"
@@ -75,4 +75,4 @@ class Config(dict):
         if self["folder"]:
             return Path(self["folder"])
         videos = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_VIDEOS)
-        return Path(videos or Path.home() / "Videos") / "Demos"
+        return Path(videos or Path.home() / "Videos") / "Send"

@@ -17,10 +17,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "linux"))
-from demo_recorder import encoder  # noqa: E402
-from demo_recorder.gst import Gst, now  # noqa: E402
-from demo_recorder.recorder import Recorder  # noqa: E402
-from demo_recorder.takes import Take, recover  # noqa: E402
+from send_recorder import encoder  # noqa: E402
+from send_recorder.gst import Gst, now  # noqa: E402
+from send_recorder.recorder import Recorder  # noqa: E402
+from send_recorder.takes import Take, recover  # noqa: E402
 
 SIZE = (640, 360)
 RATE = 48000
@@ -97,7 +97,7 @@ def darkest(path):
 
 class Recording(unittest.TestCase):
     def setUp(self):
-        self.folder = tempfile.TemporaryDirectory(prefix="demo-recorder-test-")
+        self.folder = tempfile.TemporaryDirectory(prefix="send-test-")
         self.addCleanup(self.folder.cleanup)
         self.root = Path(self.folder.name) / "takes"
         self.path = Path(self.folder.name) / "out.mp4"

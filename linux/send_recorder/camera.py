@@ -4,7 +4,7 @@ import os
 
 from .gst import GLib, Gst, Pipeline, on_sample
 
-FAKE = os.environ.get("DEMO_RECORDER_FAKE", "")
+FAKE = os.environ.get("SEND_FAKE", "")
 SIDE = 480
 
 
@@ -81,7 +81,7 @@ class Camera:
             return
         route = self.routes.pop(0)
         if "camera" in FAKE:
-            source = os.environ.get("DEMO_RECORDER_FAKE_CAMERA", "videotestsrc is-live=true pattern=smpte")
+            source = os.environ.get("SEND_FAKE_CAMERA", "videotestsrc is-live=true pattern=smpte")
             source += " ! video/x-raw,width=1280,height=720,framerate=30/1"
         else:
             source = f"v4l2src device={self.device} ! {route}"

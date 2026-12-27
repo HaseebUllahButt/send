@@ -121,7 +121,7 @@ class Bar(Gtk.Window):
         self.set_child(anchor)
         if Layer:
             Layer.init_for_window(self)
-            Layer.set_namespace(self, "demo-recorder-private")
+            Layer.set_namespace(self, "send-private")
             Layer.set_layer(self, Layer.Layer.OVERLAY)
             Layer.set_exclusive_zone(self, -1)
             Layer.set_keyboard_mode(self, Layer.KeyboardMode.NONE)
