@@ -17,6 +17,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 use std::{env, fs, process, thread};
 
+pub const ID: &str = "io.github.haseebullahbutt.Send";
+
 const HELP: &str = "Send: records your screen, your face and your voice.
 
   send                open Send
@@ -79,6 +81,10 @@ fn main() {
             let done = if words.get(1).is_some_and(|w| w == "remove") { keys::remove() } else { keys::add() };
             say(match done { Ok(said) => (true, said), Err(why) => (false, why) })
         }
+        "check" => {
+            let missing = missing();
+            say((missing.is_empty(), missing.join(" ")))
+        }
         _ => {}
     }
     if let Some(answer) = ask(&words) {
@@ -120,6 +126,19 @@ fn main() {
     }
     app::run(listener, words);
     let _ = fs::remove_file(&path);
+}
+
+/// For the installer: the GStreamer parts that this computer does not have.
+fn missing() -> Vec<&'static str> {
+    if gst::init().is_err() {
+        return vec!["gstreamer"];
+    }
+    let lost = |all: &[&'static str]| !all.iter().any(|name| gst::ElementFactory::find(name).is_some());
+    let needed: [&[&str]; 10] = [
+        &["pipewiresrc"], &["v4l2src"], &["pulsesrc"], &["mp4mux"], &["h264parse"], &["aacparse"], &["jpegdec"],
+        &["ximagesrc"], &["x264enc", "openh264enc"], &["avenc_aac", "fdkaacenc", "voaacenc"],
+    ];
+    needed.iter().filter(|all| lost(all)).map(|all| all[0]).collect()
 }
 
 /// The app outlives the terminal, so its words go to a file.

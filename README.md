@@ -1,7 +1,67 @@
 # Send
 
-Records your whole screen, your face and your voice. Drag your face anywhere, even while you record.
+Records your whole screen, your face and your voice. Your face sits on the screen in a bubble. Drag it anywhere, even while you record. The video shows it where you put it.
 
-    ./linux/install.sh
+## Install on Linux
 
-Then open **Send** from your app menu, or type `send`.
+    git clone https://github.com/HaseebUllahButt/send
+    send/install.sh
+
+It says which packages are missing and asks before it adds them. Run it again to update.
+To remove it: `send/install.sh --remove`. Your recordings stay.
+
+## Record
+
+1. Open **Send** from your app menu, or press Super+Alt+S.
+2. Press the red button. It counts 3, 2, 1.
+3. Talk. Press the red square to stop.
+
+The finished video opens on a small card. Play it, trim it, show it in its folder, or record again.
+Videos are in `Videos/Send`. They are MP4 files (H.264 and AAC), ready to upload.
+
+While you record, the bar has:
+
+| Button | Key on niri | What it does |
+| --- | --- | --- |
+| Stop | Super+Alt+S | Finish and show the video |
+| Pause | Super+Alt+Space | Pause, and continue |
+| Rewind | Super+Alt+Z | Go back 5 seconds and record on. Press again to go further |
+| Retry | Super+Alt+R | Start again. The old take is kept |
+| More | | Mark a point (Super+Alt+X), mute (Super+Alt+A), undo, notes, delete |
+
+The bar fades when you do not use it. Drag it to the other side of the screen if it is in the way.
+Drag your face to move it. Drag its edge to change its size. Rest the pointer on it for the shape, mirror and hide buttons.
+
+If one of these keys is in use on your computer, Send takes a free one. **Settings, More, Shortcut keys** shows yours.
+
+## Good to know
+
+- **Size limit.** The default is 100 MB. A 5 minute video stays under it.
+- **Notes.** Write them in Settings. While you record, open them from More. On niri, the video does not show them.
+- **Crash.** The video up to that moment is safe. Send saves it the next time you open it.
+- **An area or one window.** Settings, More, Record.
+
+## What works where
+
+| Desktop | State |
+| --- | --- |
+| niri | Tested. The bar, tips, countdown and notes are not in the video |
+| Sway | Tested. This desktop cannot hide the bar, so the bar is in the video |
+| X11 | Tested on a plain X server with no window manager. The bar is in the video |
+| Hyprland, KDE Plasma | Expected to work, not tested. The bar is in the video |
+| GNOME | Expected to work through X11, not tested. The bar is in the video |
+| macOS | Not ready yet |
+
+It uses the graphics card to make the video when it can, and the processor when it cannot.
+
+## For scripts
+
+`send help` lists the commands, such as `send start`, `send pause` and `send stop`.
+
+## Packages
+
+GTK 4.14 or newer, gtk4-layer-shell, GStreamer 1.20 or newer with its good, bad, ugly and libav parts, and the PipeWire part of GStreamer. To build it: Rust 1.88 or newer.
+
+## Licence
+
+MIT. The icons are from [Lucide](https://lucide.dev) (ISC licence).

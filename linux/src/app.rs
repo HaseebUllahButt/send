@@ -77,6 +77,8 @@ pub fn run(listener: UnixListener, words: Vec<String>) {
         eprintln!("Send needs a desktop to show its bar.");
         return;
     }
+    glib::set_prgname(Some(crate::ID));
+    gtk::Window::set_default_icon_name(crate::ID);
     theme::start();
     let app = Rc::new(App {
         settings: RefCell::new(Settings::load()), state: Cell::new(State::Ready), bar: RefCell::default(),
